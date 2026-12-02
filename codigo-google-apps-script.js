@@ -40,6 +40,20 @@ function erro(msg, cod) {
   return resposta({ erro: msg, cod: cod || 400 });
 }
 
+// Converte qualquer valor de data para string "AAAA-MM-DD"
+function paraDataISO(valor) {
+  if (!valor) return "";
+  // Já é string no formato correto
+  if (typeof valor === "string" && /^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
+  // É um objeto Date (como o Sheets retorna)
+  const d = (valor instanceof Date) ? valor : new Date(valor);
+  if (isNaN(d.getTime())) return "";
+  const ano  = d.getFullYear();
+  const mes  = String(d.getMonth() + 1).padStart(2, "0");
+  const dia  = String(d.getDate()).padStart(2, "0");
+  return ano + "-" + mes + "-" + dia;
+}
+
 // ---------- Inicialização das abas ----------
 
 function inicializarPlanilha() {
@@ -195,12 +209,12 @@ function lerDespesas() {
     id:        String(l.id),
     valor:     parseFloat(l.valor) || 0,
     dono:      String(l.dono),
-    data:      String(l.data),
+    data:      paraDataISO(l.data),
     pagamento: String(l.pagamento),
     motivo:    String(l.motivo),
     notas:     String(l.notas),
     pago:      l.pago === true || l.pago === "true",
-    pagoEm:    String(l.pagoEm || ""),
+    pagoEm:    paraDataISO(l.pagoEm),
   }));
 }
 

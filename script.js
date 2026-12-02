@@ -91,9 +91,34 @@ function hojeISO() {
   return d.toISOString().slice(0, 10);
 }
 function formatarData(iso) {
-  if (!iso) return "—";
-  const [a, m, d] = iso.split("-");
-  return `${d}/${m}/${a}`;
+  if (!iso || iso === "" || iso === "undefined") return "—";
+
+  // Tenta extrair "AAAA-MM-DD" de qualquer string que contenha uma data
+  if (typeof iso === "string") {
+    // Formato correto: "2026-12-02"
+    const m1 = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m1) return `${m1[3]}/${m1[2]}/${m1[1]}`;
+
+    // Formato do Date.toString(): "Wed Dec 02 2026 00:00:00 GMT..."
+    const d = new Date(iso);
+    if (!isNaN(d.getTime())) {
+      // Usa UTC para evitar deslocamento de fuso
+      const dia = String(d.getUTCDate()).padStart(2, "0");
+      const mes = String(d.getUTCMonth() + 1).padStart(2, "0");
+      const ano = d.getUTCFullYear();
+      return `${dia}/${mes}/${ano}`;
+    }
+  }
+
+  // Se vier como objeto Date diretamente
+  if (iso instanceof Date && !isNaN(iso.getTime())) {
+    const dia = String(iso.getUTCDate()).padStart(2, "0");
+    const mes = String(iso.getUTCMonth() + 1).padStart(2, "0");
+    const ano = iso.getUTCFullYear();
+    return `${dia}/${mes}/${ano}`;
+  }
+
+  return "—";
 }
 
 /* ==========================================================================
@@ -125,9 +150,28 @@ async function carregarDados() {
   if (!MODO_SHEETS()) return;
   const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
   const res = await sheetsGET({ acao: "dados", uid });
-  despesas  = res.despesas  || [];
-  config    = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
+
+  // Normaliza datas que chegam como objeto Date ou string do Sheets
+  despesas = (res.despesas || []).map((d) => ({
+    ...d,
+    data:   normalizarDataISO(d.data),
+    pagoEm: normalizarDataISO(d.pagoEm),
+  }));
+
+  config = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
   if (res.usuarios) usuarios = res.usuarios;
+}
+
+// Converte qualquer formato de data para "AAAA-MM-DD" ou ""
+function normalizarDataISO(valor) {
+  if (!valor || valor === "undefined" || valor === "") return "";
+  if (typeof valor === "string" && /^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
+  const d = new Date(valor);
+  if (isNaN(d.getTime())) return "";
+  const ano = d.getUTCFullYear();
+  const mes = String(d.getUTCMonth() + 1).padStart(2, "0");
+  const dia = String(d.getUTCDate()).padStart(2, "0");
+  return `${ano}-${mes}-${dia}`;
 }
 
 /* ==========================================================================
@@ -953,7 +997,11 @@ async function iniciarApp(temUsuarios) {
     if (uid && status.temUsuarios) {
       try {
         const res = await sheetsGET({ acao: "dados", uid });
-        despesas  = res.despesas  || [];
+        despesas  = (res.despesas || []).map((d) => ({
+          ...d,
+          data:   normalizarDataISO(d.data),
+          pagoEm: normalizarDataISO(d.pagoEm),
+        }));
         config    = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
         if (res.usuarios) usuarios = res.usuarios;
         atual = res.usuario;
