@@ -130,22 +130,35 @@ function formatarData(iso) {
 async function sheetsGET(params) {
   const url = new URL(SHEETS_URL);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const res  = await fetch(url.toString(), { redirect: "follow" });
-  const json = await res.json();
-  if (json.erro) throw new Error(json.erro);
-  return json;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res  = await fetch(url.toString(), { redirect: "follow", signal: controller.signal });
+    const json = await res.json();
+    if (json.erro) throw new Error(json.erro);
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function sheetsPOST(corpo) {
-  const res  = await fetch(SHEETS_URL, {
-    method:   "POST",
-    redirect: "follow",
-    headers:  { "Content-Type": "text/plain" }, // Apps Script exige text/plain para doPost
-    body:     JSON.stringify(corpo),
-  });
-  const json = await res.json();
-  if (json.erro) throw new Error(json.erro);
-  return json;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res  = await fetch(SHEETS_URL, {
+      method:   "POST",
+      redirect: "follow",
+      headers:  { "Content-Type": "text/plain" },
+      body:     JSON.stringify(corpo),
+      signal:   controller.signal,
+    });
+    const json = await res.json();
+    if (json.erro) throw new Error(json.erro);
+    return json;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function carregarDados() {
@@ -1098,9 +1111,14 @@ async function iniciarApp(temUsuarios) {
       }
     }
     mostrarLogin(!status.temUsuarios);
-  } catch {
+  } catch (err) {
     planilhaTemUsuarios = false;
     $("tela-carregando").hidden = true;
     mostrarLogin(usuarios.length === 0);
+    // Mostra mensagem de erro de conexão na tela de login
+    const abortado = err && err.name === "AbortError";
+    $("login-dica").textContent = abortado
+      ? "⚠️ Tempo limite ao conectar ao Google Sheets. Verifique sua conexão e tente novamente."
+      : "⚠️ Não foi possível conectar ao Google Sheets. Verifique sua conexão.";
   }
 })();
