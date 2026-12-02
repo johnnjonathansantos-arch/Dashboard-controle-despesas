@@ -1,0 +1,395 @@
+// =============================================================================
+// COLE TODO ESTE CÓDIGO no editor do Google Apps Script da sua planilha.
+// Veja o passo a passo em COMO-CONFIGURAR.md
+// =============================================================================
+
+const ABA_DESPESAS = "Despesas";
+const ABA_USUARIOS = "Usuarios";
+const ABA_CONFIG   = "Config";
+
+// ---------- Utilitários de planilha ----------
+
+function abaOuCriar(nome, cabecalho) {
+  const ss  = SpreadsheetApp.getActiveSpreadsheet();
+  let aba   = ss.getSheetByName(nome);
+  if (!aba) {
+    aba = ss.insertSheet(nome);
+    if (cabecalho) aba.appendRow(cabecalho);
+  }
+  return aba;
+}
+
+function todasAsLinhas(aba) {
+  const dados = aba.getDataRange().getValues();
+  if (dados.length <= 1) return [];           // só o cabeçalho
+  const cab = dados[0];
+  return dados.slice(1).map((linha) => {
+    const obj = {};
+    cab.forEach((col, i) => { obj[col] = linha[i]; });
+    return obj;
+  });
+}
+
+function resposta(obj, status) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function erro(msg, cod) {
+  return resposta({ erro: msg, cod: cod || 400 });
+}
+
+// ---------- Inicialização das abas ----------
+
+function inicializarPlanilha() {
+  abaOuCriar(ABA_DESPESAS, ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm"]);
+  abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
+  abaOuCriar(ABA_CONFIG,   ["chave","valor"]);
+}
+
+// ---------- Roteador principal ----------
+
+function doGet(e) {
+  try {
+    inicializarPlanilha();
+    const acao = (e.parameter && e.parameter.acao) || "";
+
+    if (acao === "status")    return handleStatus();
+    if (acao === "dados")     return handleDados(e);
+    if (acao === "backup")    return handleBackup();
+
+    return erro("Ação desconhecida");
+  } catch (ex) {
+    return erro("Erro interno: " + ex.message, 500);
+  }
+}
+
+function doPost(e) {
+  try {
+    inicializarPlanilha();
+    const corpo = JSON.parse(e.postData.contents || "{}");
+    const acao  = corpo.acao || "";
+
+    if (acao === "login")            return handleLogin(corpo);
+    if (acao === "primeiro-acesso")  return handlePrimeiroAcesso(corpo);
+    if (acao === "logout")           return resposta({ ok: true });
+
+    if (acao === "despesa-adicionar") return handleDespesaAdicionar(corpo);
+    if (acao === "despesa-editar")    return handleDespesaEditar(corpo);
+    if (acao === "despesa-remover")   return handleDespesaRemover(corpo);
+    if (acao === "despesa-pagar")     return handleDespesaPagar(corpo);
+
+    if (acao === "usuario-criar")    return handleUsuarioCriar(corpo);
+    if (acao === "usuario-editar")   return handleUsuarioEditar(corpo);
+    if (acao === "usuario-remover")  return handleUsuarioRemover(corpo);
+
+    if (acao === "config-salvar")    return handleConfigSalvar(corpo);
+    if (acao === "importar")         return handleImportar(corpo);
+
+    return erro("Ação desconhecida");
+  } catch (ex) {
+    return erro("Erro interno: " + ex.message, 500);
+  }
+}
+
+// ---------- Usuários ----------
+
+function lerUsuarios() {
+  const aba   = abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
+  const linhas = todasAsLinhas(aba);
+  return linhas.map((l) => ({
+    id:      String(l.id),
+    usuario: String(l.usuario),
+    hash:    String(l.hash),
+    perm: {
+      ver:       l.perm_ver       === true || l.perm_ver       === "true",
+      adicionar: l.perm_adicionar === true || l.perm_adicionar === "true",
+      editar:    l.perm_editar    === true || l.perm_editar    === "true",
+      remover:   l.perm_remover   === true || l.perm_remover   === "true",
+      admin:     l.perm_admin     === true || l.perm_admin     === "true",
+    },
+  }));
+}
+
+function gravarUsuario(u) {
+  const aba = abaOuCriar(ABA_USUARIOS);
+  aba.appendRow([
+    u.id, u.usuario, u.hash,
+    u.perm.ver, u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
+  ]);
+}
+
+function atualizarUsuario(u) {
+  const aba    = abaOuCriar(ABA_USUARIOS);
+  const dados  = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === String(u.id)) {
+      aba.getRange(i + 1, 4, 1, 5).setValues([[
+        u.perm.ver, u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
+      ]]);
+      return true;
+    }
+  }
+  return false;
+}
+
+function removerUsuarioPorId(id) {
+  const aba   = abaOuCriar(ABA_USUARIOS);
+  const dados = aba.getDataRange().getValues();
+  for (let i = dados.length - 1; i >= 1; i--) {
+    if (String(dados[i][0]) === String(id)) {
+      aba.deleteRow(i + 1);
+      return true;
+    }
+  }
+  return false;
+}
+
+// ---------- Hash de senha (SHA-256 do Apps Script) ----------
+
+function hashSenha(texto) {
+  const bytes  = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, texto, Utilities.Charset.UTF_8);
+  return bytes.map((b) => ("0" + (b & 0xff).toString(16)).slice(-2)).join("");
+}
+
+// ---------- Handlers de autenticação ----------
+
+function handleStatus() {
+  const usuarios = lerUsuarios();
+  return resposta({ temUsuarios: usuarios.length > 0 });
+}
+
+function handleLogin(corpo) {
+  const usuarios = lerUsuarios();
+  const hash     = hashSenha(corpo.senha || "");
+  const u        = usuarios.find(
+    (x) => x.usuario.toLowerCase() === (corpo.usuario || "").toLowerCase() && x.hash === hash
+  );
+  if (!u) return erro("Usuário ou senha incorretos. Confira e tente de novo.", 401);
+  return resposta({ ok: true, usuario: { id: u.id, usuario: u.usuario, perm: u.perm } });
+}
+
+function handlePrimeiroAcesso(corpo) {
+  const usuarios = lerUsuarios();
+  if (usuarios.length > 0) return erro("O sistema já tem administrador.", 403);
+  const nome = (corpo.usuario || "").trim();
+  if (!nome) return erro("Informe um nome de usuário.");
+  const hash = hashSenha(corpo.senha || "");
+  const novo = {
+    id: Utilities.getUuid(),
+    usuario: nome,
+    hash,
+    perm: { ver: true, adicionar: true, editar: true, remover: true, admin: true },
+  };
+  gravarUsuario(novo);
+  return resposta({ ok: true, usuario: { id: novo.id, usuario: novo.usuario, perm: novo.perm } });
+}
+
+// ---------- Despesas ----------
+
+function lerDespesas() {
+  const aba    = abaOuCriar(ABA_DESPESAS, ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm"]);
+  const linhas = todasAsLinhas(aba);
+  return linhas.map((l) => ({
+    id:        String(l.id),
+    valor:     parseFloat(l.valor) || 0,
+    dono:      String(l.dono),
+    data:      String(l.data),
+    pagamento: String(l.pagamento),
+    motivo:    String(l.motivo),
+    notas:     String(l.notas),
+    pago:      l.pago === true || l.pago === "true",
+    pagoEm:    String(l.pagoEm || ""),
+  }));
+}
+
+function handleDados(e) {
+  // Verifica usuário pelo parâmetro id (sessão simples, sem token)
+  const uid      = e.parameter && e.parameter.uid;
+  const usuarios = lerUsuarios();
+  const u        = usuarios.find((x) => x.id === uid);
+  if (!u) return erro("Sessão inválida. Faça login novamente.", 401);
+
+  const todasDespesas = lerDespesas();
+  const minhasDespesas = u.perm.admin || u.perm.ver
+    ? todasDespesas
+    : todasDespesas.filter((d) => d.dono.toLowerCase() === u.usuario.toLowerCase());
+
+  const config = lerConfig();
+  const result = { usuario: { id: u.id, usuario: u.usuario, perm: u.perm }, despesas: minhasDespesas, config };
+  if (u.perm.admin) {
+    result.usuarios = usuarios.map((x) => ({ id: x.id, usuario: x.usuario, perm: x.perm }));
+  }
+  return resposta(result);
+}
+
+function handleDespesaAdicionar(corpo) {
+  const aba = abaOuCriar(ABA_DESPESAS);
+  const id  = Utilities.getUuid();
+  aba.appendRow([
+    id,
+    parseFloat(corpo.valor) || 0,
+    corpo.dono     || "Sem dono",
+    corpo.data     || "",
+    corpo.pagamento|| "",
+    corpo.motivo   || "",
+    corpo.notas    || "",
+    false,
+    ""
+  ]);
+  return resposta({ ok: true, id });
+}
+
+function handleDespesaEditar(corpo) {
+  const aba   = abaOuCriar(ABA_DESPESAS);
+  const dados = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === String(corpo.id)) {
+      aba.getRange(i + 1, 2, 1, 7).setValues([[
+        parseFloat(corpo.valor) || 0,
+        corpo.dono      || "Sem dono",
+        corpo.data      || "",
+        corpo.pagamento || "",
+        corpo.motivo    || "",
+        corpo.notas     || "",
+        dados[i][7]     // mantém o status "pago"
+      ]]);
+      return resposta({ ok: true });
+    }
+  }
+  return erro("Despesa não encontrada.", 404);
+}
+
+function handleDespesaRemover(corpo) {
+  const aba   = abaOuCriar(ABA_DESPESAS);
+  const dados = aba.getDataRange().getValues();
+  for (let i = dados.length - 1; i >= 1; i--) {
+    if (String(dados[i][0]) === String(corpo.id)) {
+      aba.deleteRow(i + 1);
+      return resposta({ ok: true });
+    }
+  }
+  return erro("Despesa não encontrada.", 404);
+}
+
+function handleDespesaPagar(corpo) {
+  const aba   = abaOuCriar(ABA_DESPESAS);
+  const dados = aba.getDataRange().getValues();
+  const ids   = new Set(corpo.ids || []);
+  let alteradas = 0;
+  for (let i = 1; i < dados.length; i++) {
+    if (ids.has(String(dados[i][0]))) {
+      aba.getRange(i + 1, 8, 1, 2).setValues([[
+        corpo.pago,
+        corpo.pago ? (corpo.pagoEm || new Date().toISOString().slice(0, 10)) : ""
+      ]]);
+      alteradas++;
+    }
+  }
+  return resposta({ ok: true, alteradas });
+}
+
+// ---------- Usuários (admin) ----------
+
+function handleUsuarioCriar(corpo) {
+  const usuarios = lerUsuarios();
+  const nome     = (corpo.usuario || "").trim();
+  if (!nome) return erro("Informe um nome de usuário.");
+  if (usuarios.some((u) => u.usuario.toLowerCase() === nome.toLowerCase())) {
+    return erro("Já existe um usuário com esse nome.", 409);
+  }
+  const perm = corpo.perm || {};
+  gravarUsuario({
+    id:      Utilities.getUuid(),
+    usuario: nome,
+    hash:    hashSenha(corpo.senha || ""),
+    perm: {
+      ver:       !!perm.ver,
+      adicionar: !!perm.adicionar,
+      editar:    !!perm.editar,
+      remover:   !!perm.remover,
+      admin:     !!perm.admin,
+    },
+  });
+  return resposta({ ok: true });
+}
+
+function handleUsuarioEditar(corpo) {
+  const usuarios = lerUsuarios();
+  const u = usuarios.find((x) => x.id === corpo.id);
+  if (!u) return erro("Usuário não encontrado.", 404);
+  const perm = corpo.perm || {};
+  u.perm = {
+    ver:       !!perm.ver,
+    adicionar: !!perm.adicionar,
+    editar:    !!perm.editar,
+    remover:   !!perm.remover,
+    admin:     !!perm.admin,
+  };
+  atualizarUsuario(u);
+  return resposta({ ok: true });
+}
+
+function handleUsuarioRemover(corpo) {
+  if (!removerUsuarioPorId(corpo.id)) return erro("Usuário não encontrado.", 404);
+  return resposta({ ok: true });
+}
+
+// ---------- Configurações ----------
+
+function lerConfig() {
+  const aba    = abaOuCriar(ABA_CONFIG, ["chave","valor"]);
+  const linhas = todasAsLinhas(aba);
+  const cfg    = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false };
+  linhas.forEach((l) => {
+    if (l.chave in cfg) cfg[l.chave] = l.valor === true || l.valor === "true";
+  });
+  cfg.valor = true; // sempre obrigatório
+  return cfg;
+}
+
+function handleConfigSalvar(corpo) {
+  const aba   = abaOuCriar(ABA_CONFIG, ["chave","valor"]);
+  const cfg   = corpo.config || {};
+  const chaves = ["dono","data","pagamento","motivo","notas"];
+  // Limpa e regrava
+  if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).clearContent();
+  chaves.forEach((k) => aba.appendRow([k, !!cfg[k]]));
+  return resposta({ ok: true, config: lerConfig() });
+}
+
+// ---------- Importar backup ----------
+
+function handleImportar(corpo) {
+  // Limpa tudo e regrava
+  const abaDespesas = abaOuCriar(ABA_DESPESAS);
+  const abaUsuarios = abaOuCriar(ABA_USUARIOS);
+
+  if (abaDespesas.getLastRow() > 1)
+    abaDespesas.getRange(2, 1, abaDespesas.getLastRow() - 1, 9).clearContent();
+  if (abaUsuarios.getLastRow() > 1)
+    abaUsuarios.getRange(2, 1, abaUsuarios.getLastRow() - 1, 8).clearContent();
+
+  (corpo.usuarios || []).forEach((u) => {
+    const p = u.perm || {};
+    abaUsuarios.appendRow([u.id, u.usuario, u.hash, !!p.ver, !!p.adicionar, !!p.editar, !!p.remover, !!p.admin]);
+  });
+  (corpo.despesas || []).forEach((d) => {
+    abaDespesas.appendRow([d.id, d.valor, d.dono, d.data, d.pagamento, d.motivo, d.notas, d.pago, d.pagoEm || ""]);
+  });
+
+  return resposta({ ok: true });
+}
+
+// ---------- Backup ----------
+
+function handleBackup() {
+  return resposta({
+    versao: 1,
+    exportadoEm: new Date().toISOString(),
+    usuarios: lerUsuarios(),
+    despesas: lerDespesas(),
+    config:   lerConfig(),
+  });
+}

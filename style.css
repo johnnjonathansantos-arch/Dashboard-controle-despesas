@@ -225,3 +225,41 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 @media (prefers-reduced-motion: reduce) {
   .barra > span { transition: none; }
 }
+
+/* ---- Tela de configuração da URL do Google Sheets ---- */
+#tela-url .login-caixa {
+  max-width: 520px;
+}
+#tela-url input[type="url"] {
+  font-size: 0.82rem;
+  word-break: break-all;
+}
+#url-configurada {
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+
+/* ---- Tela de carregamento ---- */
+.carregando-caixa {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18px;
+  padding: 48px 32px;
+}
+.carregando-caixa p {
+  margin: 0;
+  color: var(--suave);
+  font-size: 0.95rem;
+}
+.spinner {
+  width: 36px;
+  height: 36px;
+  border: 4px solid var(--linha);
+  border-top-color: var(--verde);
+  border-radius: 50%;
+  animation: girar 0.8s linear infinite;
+}
+@keyframes girar {
+  to { transform: rotate(360deg); }
+}

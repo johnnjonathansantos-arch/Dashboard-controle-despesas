@@ -8,6 +8,29 @@
 </head>
 <body>
 
+  <!-- TELA DE CARREGAMENTO -->
+  <main id="tela-carregando" class="login">
+    <div class="login-caixa carregando-caixa">
+      <div class="spinner"></div>
+      <p>Conectando ao Google Sheets…</p>
+    </div>
+  </main>
+
+  <!-- TELA DE CONFIGURAÇÃO DA URL DO GOOGLE SHEETS -->
+  <main id="tela-url" class="login" hidden>
+    <form id="form-url" class="login-caixa" autocomplete="off">
+      <h1>Conectar ao Google Sheets</h1>
+      <p class="dica">Cole abaixo a URL gerada ao publicar o script na sua planilha Google.<br>Consulte o arquivo <strong>COMO-CONFIGURAR.md</strong> para o passo a passo.</p>
+
+      <label for="url-atual">URL do Web App (Apps Script)</label>
+      <input id="url-atual" type="url" placeholder="https://script.google.com/macros/s/..." required>
+
+      <p id="url-erro" class="erro" role="alert"></p>
+      <button type="submit" class="botao">Salvar e conectar</button>
+      <button type="button" id="btn-url-pular" class="botao-sec bloco espaco">Usar sem Google Sheets (dados locais)</button>
+    </form>
+  </main>
+
   <!-- LOGIN -->
   <main id="tela-login" class="login" hidden>
     <form id="form-login" class="login-caixa" autocomplete="off">
@@ -22,6 +45,8 @@
 
       <p id="login-erro" class="erro" role="alert"></p>
       <button type="submit" id="login-botao" class="botao">Entrar</button>
+
+      <button type="button" id="btn-configurar-url" class="botao-sec bloco espaco" hidden>⚙️ Configurar Google Sheets</button>
 
       <div id="login-importar" class="login-importar" hidden>
         <p class="dica">Já usa o sistema em outro aparelho? Traga os dados com um backup.</p>
@@ -172,12 +197,18 @@
           <div id="lista-obrigatorios" class="checks"></div>
 
           <h2 class="subtitulo">Backup e outros aparelhos</h2>
-          <p class="dica">Os dados ficam guardados no aparelho em uso. Para levar tudo para outro celular ou computador, exporte o backup aqui e importe lá.</p>
+          <p class="dica">Os dados ficam guardados no Google Sheets. Para levar os dados para outra planilha ou fazer backup local, use os botões abaixo.</p>
           <div class="acoes-backup">
             <button type="button" class="botao-sec" id="btn-exportar">Exportar backup</button>
             <button type="button" class="botao-sec" id="btn-importar">Importar backup</button>
           </div>
           <p class="dica">O arquivo contém usuários, senhas protegidas por hash e despesas. Guarde-o com cuidado.</p>
+
+          <div id="secao-alterar-url" hidden>
+            <h2 class="subtitulo">Conexão com Google Sheets</h2>
+            <p id="url-configurada" class="dica"></p>
+            <button type="button" class="botao-sec" id="btn-alterar-url">Alterar URL</button>
+          </div>
         </section>
 
         <section class="painel" aria-labelledby="t-usuarios">
