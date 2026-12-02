@@ -50,8 +50,6 @@ const OBRIGATORIOS_PADRAO = {
 
 const PERMISSOES = [
   ["ver",       "Ver despesas de todos"],
-  ["despesas",  "Aba Despesas"],
-  ["pagas",     "Aba Pagas"],
   ["adicionar", "Adicionar"],
   ["editar",    "Editar"],
   ["remover",   "Remover"],
@@ -293,22 +291,23 @@ async function entrar(usuario) {
   localStorage.setItem(CHAVE_SESSAO_UID, usuario.id);
 
   if (MODO_SHEETS()) {
-    mostrarOverlay(true, "Entrando…");
+    // Mostra overlay de carregamento enquanto busca os dados
+    $("overlay-carregando").hidden = false;
     try {
       await carregarDados();
     } catch {
-      mostrarOverlay(false);
+      $("overlay-carregando").hidden = true;
       $("login-erro").textContent = "Não foi possível carregar os dados. Verifique a conexão.";
       return;
     }
-    mostrarOverlay(false);
+    $("overlay-carregando").hidden = true;
   }
 
   $("tela-login").hidden = true;
   $("tela-app").hidden   = false;
   $("usuario-logado").textContent = usuario.usuario;
-  atualizarVisibilidadeAbas();
-  trocarAba(primeiraAbaPermitida());
+  $("aba-config-btn").hidden = !pode("admin");
+  trocarAba("despesas");
   prepararFormulario();
   renderizar();
 }
@@ -340,7 +339,7 @@ $("form-login").addEventListener("submit", async (e) => {
   if (usuarios.length === 0) {
     const admin = {
       id: novoId(), usuario: nome, hash,
-      perm: { ver: true, despesas: true, pagas: true, adicionar: true, editar: true, remover: true, admin: true },
+      perm: { ver: true, adicionar: true, editar: true, remover: true, admin: true },
     };
     usuarios.push(admin);
     gravar(CHAVE_USUARIOS, usuarios);
@@ -403,11 +402,7 @@ function atualizarTextosDaVisao() {
 }
 
 function trocarAba(nome) {
-  // Redireciona se não tiver permissão
-  if (nome === "config"   && !pode("admin"))    nome = primeiraAbaPermitida();
-  if (nome === "despesas" && !pode("despesas")) nome = primeiraAbaPermitida();
-  if (nome === "pagas"    && !pode("pagas"))    nome = primeiraAbaPermitida();
-
+  if (nome === "config" && !pode("admin")) nome = "despesas";
   const lista = nome === "despesas" || nome === "pagas";
   $("aba-despesas").hidden = !lista;
   $("aba-config").hidden   = nome !== "config";
@@ -425,21 +420,6 @@ function trocarAba(nome) {
     renderizar();
   }
   if (nome === "config") renderizarConfig();
-}
-
-function primeiraAbaPermitida() {
-  if (pode("despesas")) return "despesas";
-  if (pode("pagas"))    return "pagas";
-  if (pode("admin"))    return "config";
-  return "despesas"; // fallback
-}
-
-function atualizarVisibilidadeAbas() {
-  const btnDespesas = document.querySelector(".aba[data-aba='despesas']");
-  const btnPagas    = document.querySelector(".aba[data-aba='pagas']");
-  if (btnDespesas) btnDespesas.hidden = !pode("despesas");
-  if (btnPagas)    btnPagas.hidden    = !pode("pagas");
-  $("aba-config-btn").hidden = !pode("admin");
 }
 document.querySelectorAll(".aba").forEach((b) =>
   b.addEventListener("click", () => trocarAba(b.dataset.aba))
@@ -586,17 +566,9 @@ $("corpo-tabela").addEventListener("click", async (e) => {
 
 /* ---------- Indicador de carregamento ---------- */
 function setBloqueio(ativo, texto) {
-  mostrarOverlay(ativo, texto);
-}
-
-function mostrarOverlay(ativo, texto) {
-  const el = $("overlay-carregando");
-  if (ativo) {
-    el.querySelector("p").textContent = texto || "Carregando…";
-    el.hidden = false;
-  } else {
-    el.hidden = true;
-  }
+  $("btn-salvar").disabled = ativo;
+  if (ativo && texto) $("btn-salvar").textContent = texto;
+  else prepararFormulario();
 }
 
 /* ==========================================================================
@@ -711,12 +683,7 @@ function despesasFiltradas(base) {
    ========================================================================== */
 
 function pode(permissao) {
-  if (!atual) return false;
-  if (atual.perm.admin) return true;
-  // Compatibilidade: usuários antigos sem perm.despesas/pagas têm acesso por padrão
-  if (permissao === "despesas" && atual.perm.despesas === undefined) return true;
-  if (permissao === "pagas"    && atual.perm.pagas    === undefined) return true;
-  return !!atual.perm[permissao];
+  return !!atual && (atual.perm.admin || !!atual.perm[permissao]);
 }
 
 /* ==========================================================================
@@ -889,15 +856,10 @@ function renderizarConfig() {
         cb.setAttribute("aria-label", `${label} para ${u.usuario}`);
         cb.addEventListener("change", async () => {
           u.perm[chave] = cb.checked;
-          mostrarOverlay(true, "Salvando permissão…");
           try {
             if (MODO_SHEETS()) await sheetsPOST({ acao: "usuario-editar", id: u.id, perm: u.perm });
             else gravar(CHAVE_USUARIOS, usuarios);
-          } catch {
-            cb.checked = !cb.checked; u.perm[chave] = cb.checked;
-          } finally {
-            mostrarOverlay(false);
-          }
+          } catch { cb.checked = !cb.checked; u.perm[chave] = cb.checked; }
         });
         td.append(cb); tr.append(td);
       });
@@ -908,7 +870,6 @@ function renderizarConfig() {
         btn.className = "btn-remover"; btn.textContent = "Excluir";
         btn.addEventListener("click", async () => {
           if (!confirm(`Excluir o usuário "${u.usuario}"?`)) return;
-          mostrarOverlay(true, "Excluindo usuário…");
           try {
             if (MODO_SHEETS()) {
               await sheetsPOST({ acao: "usuario-remover", id: u.id });
@@ -919,11 +880,7 @@ function renderizarConfig() {
               gravar(CHAVE_USUARIOS, usuarios);
             }
             renderizarConfig();
-          } catch (err) {
-            alert(err.message || "Erro ao excluir.");
-          } finally {
-            mostrarOverlay(false);
-          }
+          } catch (err) { alert(err.message || "Erro ao excluir."); }
         });
         acao.append(btn);
       }
@@ -947,15 +904,12 @@ $("form-usuario").addEventListener("submit", async (e) => {
   const erro  = $("usuario-erro");
   erro.textContent = "";
 
-  mostrarOverlay(true, "Criando usuário…");
   try {
     if (MODO_SHEETS()) {
       await sheetsPOST({
         acao: "usuario-criar", usuario: nome, senha,
         perm: {
           ver:       $("u-ver").checked,
-          despesas:  $("u-despesas").checked,
-          pagas:     $("u-pagas").checked,
           adicionar: $("u-adicionar").checked,
           editar:    $("u-editar").checked,
           remover:   $("u-remover").checked,
@@ -972,8 +926,6 @@ $("form-usuario").addEventListener("submit", async (e) => {
         id: novoId(), usuario: nome, hash: await hashSenha(senha),
         perm: {
           ver:       $("u-ver").checked,
-          despesas:  $("u-despesas").checked,
-          pagas:     $("u-pagas").checked,
           adicionar: $("u-adicionar").checked,
           editar:    $("u-editar").checked,
           remover:   $("u-remover").checked,
@@ -984,11 +936,7 @@ $("form-usuario").addEventListener("submit", async (e) => {
     }
     e.target.reset(); $("u-adicionar").checked = true;
     renderizarConfig();
-  } catch (err) {
-    erro.textContent = err.message || "Erro ao criar usuário.";
-  } finally {
-    mostrarOverlay(false);
-  }
+  } catch (err) { erro.textContent = err.message || "Erro ao criar usuário."; }
 });
 
 /* ==========================================================================
@@ -998,14 +946,12 @@ $("form-usuario").addEventListener("submit", async (e) => {
 async function exportarBackup() {
   if (!pode("admin")) return;
   let dados;
-  mostrarOverlay(true, "Exportando backup…");
   if (MODO_SHEETS()) {
     try { dados = await sheetsGET({ acao: "backup" }); }
-    catch (err) { mostrarOverlay(false); alert(err.message || "Erro ao exportar."); return; }
+    catch (err) { alert(err.message || "Erro ao exportar."); return; }
   } else {
     dados = { versao: 1, exportadoEm: new Date().toISOString(), usuarios, despesas, config };
   }
-  mostrarOverlay(false);
   const blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
   const url  = URL.createObjectURL(blob);
   const a    = document.createElement("a");
@@ -1036,7 +982,6 @@ $("arquivo-backup").addEventListener("change", async (e) => {
   if (!confirm("Importar substitui todos os dados atuais. Continuar?")) return;
 
   try {
-    mostrarOverlay(true, "Importando backup…");
     if (MODO_SHEETS()) {
       await sheetsPOST({ acao: "importar", ...dados });
     } else {
@@ -1044,14 +989,10 @@ $("arquivo-backup").addEventListener("change", async (e) => {
       config   = { ...OBRIGATORIOS_PADRAO, ...(dados.config || {}), valor: true };
       gravar(CHAVE_USUARIOS, usuarios); gravar(CHAVE_DESPESAS, despesas); gravar(CHAVE_CONFIG, config);
     }
-    mostrarOverlay(false);
     localStorage.removeItem(CHAVE_SESSAO_UID);
     mostrarLogin(false);
     $("login-dica").textContent = "Backup importado. Faça login para continuar.";
-  } catch (err) {
-    mostrarOverlay(false);
-    alert(err.message || "Erro ao importar.");
-  }
+  } catch (err) { alert(err.message || "Erro ao importar."); }
 });
 
 /* ==========================================================================
@@ -1090,8 +1031,8 @@ async function iniciarApp(temUsuarios) {
         $("tela-login").hidden = true;
         $("tela-app").hidden   = false;
         $("usuario-logado").textContent = atual.usuario;
-        atualizarVisibilidadeAbas();
-        trocarAba(primeiraAbaPermitida());
+        $("aba-config-btn").hidden = !pode("admin");
+        trocarAba("despesas");
         prepararFormulario();
         renderizar();
         return;
