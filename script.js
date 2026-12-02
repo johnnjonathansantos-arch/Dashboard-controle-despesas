@@ -17,7 +17,7 @@ const CHAVE_CONFIG     = "fin_config";       // fallback local
    A URL abaixo já está configurada. Se precisar trocar a planilha,
    altere este valor ou use o botão "Alterar URL" nas Configurações.
    ----------------------------------------------------------------- */
-const SHEETS_URL_PADRAO = "https://script.google.com/macros/s/AKfycbyDv_nYLPRhjiFmnrrukxywrliTorxtQMbgsuc1kE1J1VhuJnI_TsDK3fatYgT69urpUA/exec";
+const SHEETS_URL_PADRAO = "https://script.google.com/macros/s/AKfycbwqJSlUZnqkZAm2Q4I5rYgU8K7QMRirw80OchJoqXqU-jsV4V7XwDLgvOIdsPCuNia8/exec";
 let SHEETS_URL = localStorage.getItem(CHAVE_SHEETS_URL) || SHEETS_URL_PADRAO;
 const MODO_SHEETS = () => !!SHEETS_URL;
 
