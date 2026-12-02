@@ -46,8 +46,6 @@
       <p id="login-erro" class="erro" role="alert"></p>
       <button type="submit" id="login-botao" class="botao">Entrar</button>
 
-      <button type="button" id="btn-configurar-url" class="botao-sec bloco espaco" hidden>⚙️ Configurar Google Sheets</button>
-
       <div id="login-importar" class="login-importar" hidden>
         <p class="dica">Já usa o sistema em outro aparelho? Traga os dados com um backup.</p>
         <button type="button" class="botao-sec bloco" id="btn-importar-login">Importar backup</button>
@@ -68,6 +66,7 @@
       </nav>
       <div class="topo-direita">
         <span id="usuario-logado"></span>
+        <button id="btn-tema" class="botao-sec" type="button" title="Alternar tema escuro">🌙</button>
         <button id="btn-sair" class="botao-sec" type="button">Sair</button>
       </div>
     </header>
@@ -259,5 +258,13 @@
   </div>
 
   <script src="script.js"></script>
+
+  <!-- Overlay de carregamento pós-login -->
+  <div id="overlay-carregando" hidden>
+    <div class="overlay-inner">
+      <div class="spinner"></div>
+      <p>Entrando…</p>
+    </div>
+  </div>
 </body>
 </html>
