@@ -58,7 +58,7 @@ function paraDataISO(valor) {
 
 function inicializarPlanilha() {
   abaOuCriar(ABA_DESPESAS, ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm"]);
-  abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
+  abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
   abaOuCriar(ABA_CONFIG,   ["chave","valor"]);
 }
 
@@ -110,7 +110,7 @@ function doPost(e) {
 // ---------- Usuários ----------
 
 function lerUsuarios() {
-  const aba   = abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
+  const aba   = abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
   const linhas = todasAsLinhas(aba);
   return linhas.map((l) => ({
     id:      String(l.id),
@@ -118,8 +118,6 @@ function lerUsuarios() {
     hash:    String(l.hash),
     perm: {
       ver:       l.perm_ver       === true || l.perm_ver       === "true",
-      despesas:  l.perm_despesas  === undefined || l.perm_despesas  === "" ? true : l.perm_despesas  === true || l.perm_despesas  === "true",
-      pagas:     l.perm_pagas     === undefined || l.perm_pagas     === "" ? true : l.perm_pagas     === true || l.perm_pagas     === "true",
       adicionar: l.perm_adicionar === true || l.perm_adicionar === "true",
       editar:    l.perm_editar    === true || l.perm_editar    === "true",
       remover:   l.perm_remover   === true || l.perm_remover   === "true",
@@ -132,8 +130,7 @@ function gravarUsuario(u) {
   const aba = abaOuCriar(ABA_USUARIOS);
   aba.appendRow([
     u.id, u.usuario, u.hash,
-    u.perm.ver, u.perm.despesas, u.perm.pagas,
-    u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
+    u.perm.ver, u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
   ]);
 }
 
@@ -142,9 +139,8 @@ function atualizarUsuario(u) {
   const dados  = aba.getDataRange().getValues();
   for (let i = 1; i < dados.length; i++) {
     if (String(dados[i][0]) === String(u.id)) {
-      aba.getRange(i + 1, 4, 1, 7).setValues([[
-        u.perm.ver, u.perm.despesas, u.perm.pagas,
-        u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
+      aba.getRange(i + 1, 4, 1, 5).setValues([[
+        u.perm.ver, u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
       ]]);
       return true;
     }
@@ -198,7 +194,7 @@ function handlePrimeiroAcesso(corpo) {
     id: Utilities.getUuid(),
     usuario: nome,
     hash,
-    perm: { ver: true, despesas: true, pagas: true, adicionar: true, editar: true, remover: true, admin: true },
+    perm: { ver: true, adicionar: true, editar: true, remover: true, admin: true },
   };
   gravarUsuario(novo);
   return resposta({ ok: true, usuario: { id: novo.id, usuario: novo.usuario, perm: novo.perm } });
@@ -324,8 +320,6 @@ function handleUsuarioCriar(corpo) {
     hash:    hashSenha(corpo.senha || ""),
     perm: {
       ver:       !!perm.ver,
-      despesas:  perm.despesas  === undefined ? true : !!perm.despesas,
-      pagas:     perm.pagas     === undefined ? true : !!perm.pagas,
       adicionar: !!perm.adicionar,
       editar:    !!perm.editar,
       remover:   !!perm.remover,
