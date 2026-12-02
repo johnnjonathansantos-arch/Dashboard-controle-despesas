@@ -133,7 +133,7 @@ async function sheetsGET(params) {
   const url = new URL(SHEETS_URL);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const res  = await fetch(url.toString(), { redirect: "follow", signal: controller.signal });
     const json = await res.json();
@@ -146,7 +146,7 @@ async function sheetsGET(params) {
 
 async function sheetsPOST(corpo) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 15000);
   try {
     const res  = await fetch(SHEETS_URL, {
       method:   "POST",
@@ -959,8 +959,7 @@ function renderizar() {
 async function salvarDonosCadastrados() {
   config.donos = donosCadastrados;
   if (MODO_SHEETS()) {
-    const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
-    const res = await sheetsPOST({ acao: "config-salvar", uid, config });
+    const res = await sheetsPOST({ acao: "config-salvar", config });
     config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
     donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : donosCadastrados;
   } else {
@@ -1027,8 +1026,8 @@ $("form-dono").addEventListener("submit", async (e) => {
     $("novo-dono").value = "";
     $("novo-dono").focus();
   } catch (err) {
+    erro.textContent = err.message || "Erro ao salvar dono.";
     donosCadastrados = donosCadastrados.filter((d) => d !== nome);
-    erro.textContent = "Erro ao salvar: " + (err.message || "Tente novamente.");
   } finally {
     mostrarOverlay(false);
   }
@@ -1050,8 +1049,7 @@ function renderizarConfig() {
         config[campo] = cb.checked;
         try {
           if (MODO_SHEETS()) {
-            const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
-            const res = await sheetsPOST({ acao: "config-salvar", uid, config });
+            const res = await sheetsPOST({ acao: "config-salvar", config });
             config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
           } else {
             gravar(CHAVE_CONFIG, config);

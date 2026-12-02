@@ -361,21 +361,29 @@ function handleUsuarioRemover(corpo) {
 function lerConfig() {
   const aba    = abaOuCriar(ABA_CONFIG, ["chave","valor"]);
   const linhas = todasAsLinhas(aba);
-  const cfg    = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false };
+  const cfg    = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false, donos: [] };
   linhas.forEach((l) => {
-    if (l.chave in cfg) cfg[l.chave] = l.valor === true || l.valor === "true";
+    if (l.chave === "donos") {
+      try { cfg.donos = JSON.parse(String(l.valor || "[]")); } catch { cfg.donos = []; }
+      return;
+    }
+    if (l.chave in cfg && typeof cfg[l.chave] === "boolean") {
+      cfg[l.chave] = l.valor === true || l.valor === "true";
+    }
   });
-  cfg.valor = true; // sempre obrigatório
+  cfg.valor = true;
   return cfg;
 }
 
 function handleConfigSalvar(corpo) {
-  const aba   = abaOuCriar(ABA_CONFIG, ["chave","valor"]);
-  const cfg   = corpo.config || {};
+  const aba    = abaOuCriar(ABA_CONFIG, ["chave","valor"]);
+  const cfg    = corpo.config || {};
   const chaves = ["dono","data","pagamento","motivo","notas"];
-  // Limpa e regrava
   if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).clearContent();
   chaves.forEach((k) => aba.appendRow([k, !!cfg[k]]));
+  // Salva lista de donos como JSON na mesma aba
+  const donos = Array.isArray(cfg.donos) ? cfg.donos : [];
+  aba.appendRow(["donos", JSON.stringify(donos)]);
   return resposta({ ok: true, config: lerConfig() });
 }
 
