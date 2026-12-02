@@ -284,9 +284,6 @@ function mostrarLogin(primeiro) {
   $("login-erro").textContent = "";
   $("form-login").reset();
   $("login-usuario").focus();
-
-  // Mostra botão para configurar/alterar URL
-  $("btn-configurar-url").hidden = false;
 }
 
 async function entrar(usuario) {
@@ -294,12 +291,16 @@ async function entrar(usuario) {
   localStorage.setItem(CHAVE_SESSAO_UID, usuario.id);
 
   if (MODO_SHEETS()) {
+    // Mostra overlay de carregamento enquanto busca os dados
+    $("overlay-carregando").hidden = false;
     try {
       await carregarDados();
     } catch {
+      $("overlay-carregando").hidden = true;
       $("login-erro").textContent = "Não foi possível carregar os dados. Verifique a conexão.";
       return;
     }
+    $("overlay-carregando").hidden = true;
   }
 
   $("tela-login").hidden = true;
@@ -358,11 +359,33 @@ $("btn-sair").addEventListener("click", () => {
   mostrarLogin(usuarios.length === 0);
 });
 
-$("btn-configurar-url").addEventListener("click", () => mostrarTelaURL());
-
 /* Botão "Alterar URL" na aba de configurações */
 document.addEventListener("click", (e) => {
   if (e.target && e.target.id === "btn-alterar-url") mostrarTelaURL();
+});
+
+/* ============================================================
+   Tema escuro
+   ============================================================ */
+const CHAVE_TEMA = "fin_tema";
+
+function aplicarTema(escuro) {
+  document.documentElement.setAttribute("data-tema", escuro ? "escuro" : "claro");
+  const btn = $("btn-tema");
+  if (btn) btn.textContent = escuro ? "☀️" : "🌙";
+  localStorage.setItem(CHAVE_TEMA, escuro ? "escuro" : "claro");
+}
+
+// Aplica o tema salvo (ou o preferido pelo sistema) ao carregar
+(function() {
+  const salvo = localStorage.getItem(CHAVE_TEMA);
+  const escuroSistema = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  aplicarTema(salvo ? salvo === "escuro" : escuroSistema);
+})();
+
+$("btn-tema").addEventListener("click", () => {
+  const escuroAtual = document.documentElement.getAttribute("data-tema") === "escuro";
+  aplicarTema(!escuroAtual);
 });
 
 /* ==========================================================================
