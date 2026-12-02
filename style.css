@@ -388,6 +388,64 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 .voce { color: var(--suave); font-size: .82rem; }
 .acoes-backup { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
 
+/* Lista de donos nas configurações */
+.lista-donos-config {
+  list-style: none;
+  margin: 0 0 14px;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.dono-config-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--verde-claro);
+  border: 1px solid color-mix(in srgb, var(--verde) 30%, transparent);
+  border-radius: 20px;
+  padding: 5px 10px 5px 14px;
+  font-size: .9rem;
+  font-weight: 600;
+}
+.btn-remover-dono {
+  font: inherit;
+  font-size: .8rem;
+  line-height: 1;
+  cursor: pointer;
+  background: none;
+  border: none;
+  color: var(--suave);
+  padding: 2px 4px;
+  border-radius: 50%;
+  transition: color .15s, background .15s;
+}
+.btn-remover-dono:hover { color: var(--vermelho); background: color-mix(in srgb, var(--vermelho) 12%, transparent); }
+.form-dono { margin-top: 4px; }
+.form-dono-linha {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+.form-dono-linha input { flex: 1; margin-top: 0; }
+.form-dono-linha .botao { margin-top: 0; width: auto; white-space: nowrap; }
+
+/* Bloco de parcelas */
+#bloco-parcelas {
+  margin-top: 4px;
+  padding: 12px 14px;
+  background: var(--verde-claro);
+  border: 1px solid color-mix(in srgb, var(--verde) 25%, transparent);
+  border-radius: var(--raio);
+}
+#bloco-parcelas label { margin-top: 0; color: var(--verde-escuro); }
+.parcela-preview {
+  margin-top: 8px;
+  font-weight: 600;
+  color: var(--verde);
+  font-size: .88rem;
+}
+
 /* ============================================================
    Responsivo — tablet (≤ 960px)
    ============================================================ */
