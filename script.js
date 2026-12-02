@@ -76,6 +76,8 @@ let planilhaTemUsuarios = true; // assume true até consultar o servidor
 let usuarios   = ler(CHAVE_USUARIOS, []);
 let despesas   = ler(CHAVE_DESPESAS, []);
 let config     = { ...OBRIGATORIOS_PADRAO, ...ler(CHAVE_CONFIG, {}), valor: true };
+/* donos cadastrados — carregados da config */
+let donosCadastrados = [];
 let atual      = null;
 let visao      = "despesas";
 let editandoId = null;
@@ -174,6 +176,7 @@ async function carregarDados() {
   }));
 
   config = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
+  donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : [];
   if (res.usuarios) usuarios = res.usuarios;
 }
 
@@ -477,8 +480,18 @@ function prepararFormulario() {
   atualizarPainelForm();
 
   const donoFixo = !pode("ver");
-  $("d-dono").value    = donoFixo ? atual.usuario : "";
-  $("d-dono").readOnly = donoFixo;
+  // Popular select de donos
+  const selectDono = $("d-dono");
+  const donoAtual  = selectDono.value;
+  selectDono.replaceChildren(new Option("Selecione o dono", ""));
+  donosCadastrados.forEach((n) => selectDono.append(new Option(n, n)));
+  if (donoFixo) {
+    selectDono.value    = atual.usuario;
+    selectDono.disabled = true;
+  } else {
+    selectDono.disabled = false;
+    if (donoAtual && donosCadastrados.includes(donoAtual)) selectDono.value = donoAtual;
+  }
   $("d-data").value    = hojeISO();
   $("despesa-erro").textContent = "";
 
@@ -514,6 +527,49 @@ function sairModoEdicao() {
   $("form-despesa").reset();
   prepararFormulario();
 }
+/* ==========================================================================
+   Parcelas (cartão de crédito)
+   ========================================================================== */
+
+function atualizarBlocoParcelas() {
+  const credito = $("d-pagamento").value === "credito";
+  $("bloco-parcelas").hidden = !credito;
+  if (credito) atualizarPreviewParcela();
+  else $("parcela-preview").textContent = "";
+}
+
+function atualizarPreviewParcela() {
+  const valor    = parseFloat($("d-valor").value);
+  const parcelas = parseInt($("d-parcelas").value, 10);
+  if (!valor || !(valor > 0) || parcelas <= 1) {
+    $("parcela-preview").textContent = "";
+    return;
+  }
+  const valorParcela = Math.round((valor / parcelas) * 100) / 100;
+  $("parcela-preview").textContent =
+    `${parcelas}x de ${moeda.format(valorParcela)} · Total: ${moeda.format(valor)}`;
+}
+
+$("d-pagamento").addEventListener("change", atualizarBlocoParcelas);
+$("d-valor").addEventListener("input", () => { if (!$("bloco-parcelas").hidden) atualizarPreviewParcela(); });
+$("d-parcelas").addEventListener("change", atualizarPreviewParcela);
+
+/* Gera array de datas mensais a partir de uma data base */
+function gerarDatasParcelas(dataBase, qtd) {
+  const datas = [];
+  const [ano, mes, dia] = dataBase.split("-").map(Number);
+  for (let i = 0; i < qtd; i++) {
+    let m = mes - 1 + i;        // mes 0-indexed
+    let a = ano + Math.floor(m / 12);
+    m = m % 12;
+    // Ajusta dia para o último dia do mês se necessário
+    const ultimoDia = new Date(a, m + 1, 0).getDate();
+    const d = Math.min(dia, ultimoDia);
+    datas.push(`${a}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+  }
+  return datas;
+}
+
 $("btn-cancelar-edicao").addEventListener("click", sairModoEdicao);
 
 $("form-despesa").addEventListener("submit", async (e) => {
@@ -527,11 +583,13 @@ $("form-despesa").addEventListener("submit", async (e) => {
     return;
   }
   const dono = pode("ver") ? $("d-dono").value.trim() : atual.usuario;
+  const pagamento = $("d-pagamento").value;
+  const parcelas  = pagamento === "credito" ? parseInt($("d-parcelas").value, 10) || 1 : 1;
   const dados = {
     valor:     Math.round(valor * 100) / 100,
     dono:      dono || "Sem dono",
     data:      $("d-data").value,
-    pagamento: $("d-pagamento").value,
+    pagamento,
     motivo:    $("d-motivo").value.trim(),
     notas:     $("d-notas").value.trim(),
   };
@@ -541,14 +599,56 @@ $("form-despesa").addEventListener("submit", async (e) => {
     if (MODO_SHEETS()) {
       if (editando) {
         await sheetsPOST({ acao: "despesa-editar", id: editandoId, ...dados });
+        await carregarDados();
+      } else if (parcelas > 1) {
+        // Gera múltiplas despesas, uma por parcela
+        const valorParcela = Math.round((dados.valor / parcelas) * 100) / 100;
+        // Distribui centavos restantes na última parcela
+        const somaBase     = valorParcela * (parcelas - 1);
+        const ultimaParc   = Math.round((dados.valor - somaBase) * 100) / 100;
+        const datas        = gerarDatasParcelas(dados.data, parcelas);
+        const motivoBase   = dados.motivo || "Despesa";
+        setBloqueio(true, `Salvando parcela 1 de ${parcelas}…`);
+        for (let i = 0; i < parcelas; i++) {
+          setBloqueio(true, `Salvando parcela ${i + 1} de ${parcelas}…`);
+          await sheetsPOST({
+            acao:      "despesa-adicionar",
+            valor:     i === parcelas - 1 ? ultimaParc : valorParcela,
+            dono:      dados.dono,
+            data:      datas[i],
+            pagamento: dados.pagamento,
+            motivo:    `${motivoBase} (${i + 1}/${parcelas})`,
+            notas:     dados.notas,
+          });
+        }
+        await carregarDados();
       } else {
         await sheetsPOST({ acao: "despesa-adicionar", ...dados });
+        await carregarDados();
       }
-      await carregarDados();
     } else {
       if (editando) {
         const ex = despesas.find((x) => x.id === editandoId);
         if (ex) Object.assign(ex, dados);
+      } else if (parcelas > 1) {
+        const valorParcela = Math.round((dados.valor / parcelas) * 100) / 100;
+        const somaBase     = valorParcela * (parcelas - 1);
+        const ultimaParc   = Math.round((dados.valor - somaBase) * 100) / 100;
+        const datas        = gerarDatasParcelas(dados.data, parcelas);
+        const motivoBase   = dados.motivo || "Despesa";
+        for (let i = 0; i < parcelas; i++) {
+          despesas.push({
+            id:        novoId(),
+            valor:     i === parcelas - 1 ? ultimaParc : valorParcela,
+            dono:      dados.dono,
+            data:      datas[i],
+            pagamento: dados.pagamento,
+            motivo:    `${motivoBase} (${i + 1}/${parcelas})`,
+            notas:     dados.notas,
+            pago:      false,
+            pagoEm:    "",
+          });
+        }
       } else {
         despesas.push({ id: novoId(), ...dados, pago: false, pagoEm: "" });
       }
@@ -556,6 +656,7 @@ $("form-despesa").addEventListener("submit", async (e) => {
     }
     editandoId = null;
     e.target.reset();
+    atualizarBlocoParcelas();
     prepararFormulario();
     if (!editando) $("d-valor").focus();
     renderizar();
@@ -743,13 +844,15 @@ function celula(texto, classe, rotulo) {
 }
 
 function atualizarListaDeDonos(base) {
-  const nomes = [...new Set(base.map((d) => d.dono))].sort((a, b) => a.localeCompare(b, "pt-BR"));
-  const select = $("f-dono");
-  const atual  = select.value;
+  // Monta lista de donos: cadastrados + donos que já existem nas despesas
+  const nomsBase = [...new Set(base.map((d) => d.dono))];
+  const todos    = [...new Set([...donosCadastrados, ...nomsBase])].sort((a, b) => a.localeCompare(b, "pt-BR"));
+
+  const select   = $("f-dono");
+  const atual    = select.value;
   select.replaceChildren(new Option("Todos", ""));
-  nomes.forEach((n) => select.append(new Option(n, n)));
-  select.value = nomes.includes(atual) ? atual : "";
-  $("donos-existentes").replaceChildren(...nomes.map((n) => new Option(n)));
+  todos.forEach((n) => select.append(new Option(n, n)));
+  select.value = todos.includes(atual) ? atual : "";
 }
 
 function renderizarResumo(lista, totalBase) {
@@ -850,6 +953,87 @@ function renderizar() {
 }
 
 /* ==========================================================================
+   Donos cadastrados
+   ========================================================================== */
+
+async function salvarDonosCadastrados() {
+  config.donos = donosCadastrados;
+  if (MODO_SHEETS()) {
+    const res = await sheetsPOST({ acao: "config-salvar", config });
+    config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
+    donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : donosCadastrados;
+  } else {
+    gravar(CHAVE_CONFIG, config);
+  }
+  prepararFormulario();
+  renderizarListaDonos();
+}
+
+function renderizarListaDonos() {
+  const lista = $("lista-donos-config");
+  if (!lista) return;
+  if (donosCadastrados.length === 0) {
+    lista.replaceChildren();
+    const aviso = document.createElement("p");
+    aviso.className = "dica";
+    aviso.textContent = "Nenhum dono cadastrado ainda.";
+    lista.append(aviso);
+    return;
+  }
+  lista.replaceChildren(
+    ...donosCadastrados.map((nome) => {
+      const li  = document.createElement("li");
+      li.className = "dono-config-item";
+      const span = document.createElement("span");
+      span.textContent = nome;
+      const btn  = document.createElement("button");
+      btn.type = "button";
+      btn.className = "btn-remover-dono";
+      btn.title = `Remover ${nome}`;
+      btn.textContent = "✕";
+      btn.addEventListener("click", async () => {
+        if (!confirm(`Remover "${nome}" da lista de donos?`)) return;
+        mostrarOverlay(true, "Removendo dono…");
+        try {
+          donosCadastrados = donosCadastrados.filter((d) => d !== nome);
+          await salvarDonosCadastrados();
+        } catch (err) {
+          alert(err.message || "Erro ao remover dono.");
+        } finally {
+          mostrarOverlay(false);
+        }
+      });
+      li.append(span, btn);
+      return li;
+    })
+  );
+}
+
+$("form-dono").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const nome = $("novo-dono").value.trim();
+  const erro = $("dono-erro");
+  erro.textContent = "";
+  if (!nome) return;
+  if (donosCadastrados.some((d) => d.toLowerCase() === nome.toLowerCase())) {
+    erro.textContent = "Já existe um dono com esse nome.";
+    return;
+  }
+  mostrarOverlay(true, "Salvando dono…");
+  try {
+    donosCadastrados = [...donosCadastrados, nome].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    await salvarDonosCadastrados();
+    $("novo-dono").value = "";
+    $("novo-dono").focus();
+  } catch (err) {
+    erro.textContent = err.message || "Erro ao salvar dono.";
+    donosCadastrados = donosCadastrados.filter((d) => d !== nome);
+  } finally {
+    mostrarOverlay(false);
+  }
+});
+
+/* ==========================================================================
    Configurações
    ========================================================================== */
 
@@ -879,6 +1063,9 @@ function renderizarConfig() {
       return label;
     })
   );
+
+  // Renderiza lista de donos cadastrados
+  renderizarListaDonos();
 
   $("corpo-usuarios").replaceChildren(
     ...usuarios.map((u) => {
@@ -1096,6 +1283,7 @@ async function iniciarApp(temUsuarios) {
           pagoEm: normalizarDataISO(d.pagoEm),
         }));
         config    = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
+        donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : [];
         if (res.usuarios) usuarios = res.usuarios;
         atual = res.usuario;
         $("tela-login").hidden = true;
