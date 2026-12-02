@@ -1,0 +1,232 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Controle de Despesas</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- LOGIN -->
+  <main id="tela-login" class="login" hidden>
+    <form id="form-login" class="login-caixa" autocomplete="off">
+      <h1 id="login-titulo">Entrar</h1>
+      <p id="login-dica" class="dica"></p>
+
+      <label for="login-usuario">Usuário</label>
+      <input id="login-usuario" type="text" required autocomplete="username">
+
+      <label for="login-senha">Senha</label>
+      <input id="login-senha" type="password" required minlength="4" autocomplete="current-password">
+
+      <p id="login-erro" class="erro" role="alert"></p>
+      <button type="submit" id="login-botao" class="botao">Entrar</button>
+
+      <div id="login-importar" class="login-importar" hidden>
+        <p class="dica">Já usa o sistema em outro aparelho? Traga os dados com um backup.</p>
+        <button type="button" class="botao-sec bloco" id="btn-importar-login">Importar backup</button>
+      </div>
+    </form>
+  </main>
+
+  <input type="file" id="arquivo-backup" accept="application/json,.json" hidden>
+
+  <!-- APP -->
+  <div id="tela-app" hidden>
+    <header class="topo">
+      <h1>Controle de Despesas</h1>
+      <nav class="abas" aria-label="Seções">
+        <button type="button" class="aba ativa" data-aba="despesas">Despesas</button>
+        <button type="button" class="aba" data-aba="pagas">Pagas</button>
+        <button type="button" class="aba" data-aba="config" id="aba-config-btn" hidden>Configurações</button>
+      </nav>
+      <div class="topo-direita">
+        <span id="usuario-logado"></span>
+        <button id="btn-sair" class="botao-sec" type="button">Sair</button>
+      </div>
+    </header>
+
+    <!-- ABA DESPESAS -->
+    <main id="aba-despesas" class="layout">
+
+      <section class="resumo" aria-labelledby="t-resumo">
+        <div class="resumo-total">
+          <h2 id="t-resumo">Total</h2>
+          <p id="total-geral" class="valor-grande">R$ 0,00</p>
+          <p id="total-info" class="dica"></p>
+        </div>
+        <ul id="lista-donos" class="donos"></ul>
+      </section>
+
+      <div class="colunas" id="colunas">
+        <section class="painel" id="painel-nova" aria-labelledby="t-nova">
+          <h2 id="t-nova">Nova despesa</h2>
+          <form id="form-despesa" autocomplete="off">
+            <label for="d-valor" data-campo="valor">Valor (R$)</label>
+            <input id="d-valor" type="number" step="0.01" min="0.01" inputmode="decimal">
+
+            <label for="d-dono" data-campo="dono">Dono da despesa</label>
+            <input id="d-dono" type="text" list="donos-existentes">
+            <datalist id="donos-existentes"></datalist>
+
+            <label for="d-data" data-campo="data">Data da compra</label>
+            <input id="d-data" type="date">
+
+            <label for="d-pagamento" data-campo="pagamento">Forma de pagamento</label>
+            <select id="d-pagamento">
+              <option value="">Selecione</option>
+              <option value="debito">Cartão de débito</option>
+              <option value="credito">Cartão de crédito</option>
+              <option value="pix">Pix</option>
+              <option value="dinheiro">Dinheiro</option>
+              <option value="depois">Pagar depois</option>
+            </select>
+
+            <label for="d-motivo" data-campo="motivo">Motivo</label>
+            <input id="d-motivo" type="text">
+
+            <label for="d-notas" data-campo="notas">Anotações</label>
+            <textarea id="d-notas" rows="3"></textarea>
+
+            <p id="despesa-erro" class="erro" role="alert"></p>
+            <button type="submit" id="btn-salvar" class="botao">Adicionar despesa</button>
+            <button type="button" id="btn-cancelar-edicao" class="botao-sec bloco espaco" hidden>Cancelar edição</button>
+          </form>
+        </section>
+
+        <section class="painel" aria-labelledby="t-lista">
+          <h2 id="t-lista">Despesas</h2>
+
+          <form id="filtros" class="filtros">
+            <div>
+              <label for="f-dono">Dono</label>
+              <select id="f-dono"><option value="">Todos</option></select>
+            </div>
+            <div>
+              <label for="f-pagamento">Pagamento</label>
+              <select id="f-pagamento">
+                <option value="">Todos</option>
+                <option value="debito">Cartão de débito</option>
+                <option value="credito">Cartão de crédito</option>
+                <option value="pix">Pix</option>
+                <option value="dinheiro">Dinheiro</option>
+                <option value="depois">Pagar depois</option>
+              </select>
+            </div>
+            <div>
+              <label for="f-min">Valor mínimo</label>
+              <input id="f-min" type="number" step="0.01" min="0" inputmode="decimal">
+            </div>
+            <div>
+              <label for="f-max">Valor máximo</label>
+              <input id="f-max" type="number" step="0.01" min="0" inputmode="decimal">
+            </div>
+            <div>
+              <label for="f-de">Data de</label>
+              <input id="f-de" type="date">
+            </div>
+            <div>
+              <label for="f-ate">Data até</label>
+              <input id="f-ate" type="date">
+            </div>
+            <button type="button" id="f-limpar" class="botao-sec">Limpar filtros</button>
+          </form>
+
+          <div id="barra-selecao" class="barra-selecao" hidden>
+            <label class="sel-todas"><input type="checkbox" id="sel-todas"> Selecionar todas</label>
+            <span id="contagem-selecao" class="contagem" aria-live="polite">Nenhuma despesa selecionada</span>
+            <button type="button" id="btn-pagas" class="botao inline" disabled>Pagas</button>
+            <button type="button" id="btn-nao-pagas" class="botao inline" disabled hidden>Voltar para não pagas</button>
+          </div>
+
+          <div class="tabela-rolagem">
+            <table class="empilhar">
+              <thead>
+                <tr>
+                  <th class="col-sel" id="th-sel"><span class="so-leitor">Selecionar</span></th>
+                  <th>Data</th>
+                  <th>Dono</th>
+                  <th>Motivo</th>
+                  <th>Pagamento</th>
+                  <th>Anotações</th>
+                  <th id="th-pago-em" hidden>Pago em</th>
+                  <th class="num">Valor</th>
+                  <th><span class="so-leitor">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody id="corpo-tabela"></tbody>
+            </table>
+          </div>
+          <p id="vazio" class="vazio" hidden></p>
+        </section>
+      </div>
+    </main>
+
+    <!-- ABA CONFIGURAÇÕES -->
+    <main id="aba-config" class="layout" hidden>
+      <div class="colunas config-colunas">
+        <section class="painel" aria-labelledby="t-obrig">
+          <h2 id="t-obrig">Campos obrigatórios</h2>
+          <p class="dica">Marque o que precisa ser preenchido ao registrar uma despesa.</p>
+          <div id="lista-obrigatorios" class="checks"></div>
+
+          <h2 class="subtitulo">Backup e outros aparelhos</h2>
+          <p class="dica">Os dados ficam guardados no aparelho em uso. Para levar tudo para outro celular ou computador, exporte o backup aqui e importe lá.</p>
+          <div class="acoes-backup">
+            <button type="button" class="botao-sec" id="btn-exportar">Exportar backup</button>
+            <button type="button" class="botao-sec" id="btn-importar">Importar backup</button>
+          </div>
+          <p class="dica">O arquivo contém usuários, senhas protegidas por hash e despesas. Guarde-o com cuidado.</p>
+        </section>
+
+        <section class="painel" aria-labelledby="t-usuarios">
+          <h2 id="t-usuarios">Usuários e permissões</h2>
+
+          <div class="tabela-rolagem">
+            <table class="empilhar">
+              <thead>
+                <tr>
+                  <th>Usuário</th>
+                  <th class="centro">Ver despesas de todos</th>
+                  <th class="centro">Adicionar</th>
+                  <th class="centro">Editar</th>
+                  <th class="centro">Remover</th>
+                  <th class="centro">Administrar</th>
+                  <th><span class="so-leitor">Ações</span></th>
+                </tr>
+              </thead>
+              <tbody id="corpo-usuarios"></tbody>
+            </table>
+          </div>
+          <p class="dica">Sem a permissão "Ver despesas de todos", o usuário vê e lança apenas despesas em que ele mesmo é o dono.</p>
+
+          <h2 class="subtitulo">Novo usuário</h2>
+          <p class="dica">Só administradores podem criar usuários. Não existe cadastro na tela de login.</p>
+          <form id="form-usuario" autocomplete="off" class="form-usuario">
+            <div>
+              <label for="u-nome">Usuário</label>
+              <input id="u-nome" type="text" required>
+            </div>
+            <div>
+              <label for="u-senha">Senha</label>
+              <input id="u-senha" type="password" required minlength="4" autocomplete="new-password">
+            </div>
+            <div class="checks linha-checks">
+              <label><input type="checkbox" id="u-ver"> Ver despesas de todos</label>
+              <label><input type="checkbox" id="u-adicionar" checked> Adicionar</label>
+              <label><input type="checkbox" id="u-editar"> Editar</label>
+              <label><input type="checkbox" id="u-remover"> Remover</label>
+              <label><input type="checkbox" id="u-admin"> Administrar</label>
+            </div>
+            <p id="usuario-erro" class="erro" role="alert"></p>
+            <button type="submit" class="botao">Criar usuário</button>
+          </form>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
