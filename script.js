@@ -13,7 +13,7 @@ const CHAVE_USUARIOS   = "fin_usuarios";     // fallback local
 const CHAVE_DESPESAS   = "fin_despesas";     // fallback local
 const CHAVE_CONFIG     = "fin_config";       // fallback local
 
-/* ---------- URL do Google Sheets ----------
+/* ---------- URL do Google Sheets atualizado ----------
    A URL abaixo já está configurada. Se precisar trocar a planilha,
    altere este valor ou use o botão "Alterar URL" nas Configurações.
    ----------------------------------------------------------------- */
