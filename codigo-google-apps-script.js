@@ -391,11 +391,14 @@ function handleUsuarioEditar(corpo) {
   if (!u) return erro("Usuário não encontrado.", 404);
   const perm = corpo.perm || {};
   u.perm = {
-    ver:       !!perm.ver,
-    adicionar: !!perm.adicionar,
-    editar:    !!perm.editar,
-    remover:   !!perm.remover,
-    admin:     !!perm.admin,
+    ver:         !!perm.ver,
+    despesas:    perm.despesas  === undefined ? true : !!perm.despesas,
+    pagas:       perm.pagas     === undefined ? true : !!perm.pagas,
+    adicionar:   !!perm.adicionar,
+    editar:      !!perm.editar,
+    remover:     !!perm.remover,
+    admin:       !!perm.admin,
+    verUsuarios: Array.isArray(perm.verUsuarios) ? perm.verUsuarios : [],
   };
   atualizarUsuario(u);
   return resposta({ ok: true });
@@ -452,16 +455,26 @@ function handleImportar(corpo) {
   const abaUsuarios = abaOuCriar(ABA_USUARIOS);
 
   if (abaDespesas.getLastRow() > 1)
-    abaDespesas.getRange(2, 1, abaDespesas.getLastRow() - 1, 9).clearContent();
+    abaDespesas.getRange(2, 1, abaDespesas.getLastRow() - 1, 10).clearContent();
   if (abaUsuarios.getLastRow() > 1)
-    abaUsuarios.getRange(2, 1, abaUsuarios.getLastRow() - 1, 8).clearContent();
+    abaUsuarios.getRange(2, 1, abaUsuarios.getLastRow() - 1, 11).clearContent();
 
   (corpo.usuarios || []).forEach((u) => {
     const p = u.perm || {};
-    abaUsuarios.appendRow([u.id, u.usuario, u.hash, !!p.ver, !!p.adicionar, !!p.editar, !!p.remover, !!p.admin]);
+    abaUsuarios.appendRow([
+      u.id, u.usuario, u.hash,
+      !!p.ver, p.despesas === undefined ? true : !!p.despesas,
+      p.pagas === undefined ? true : !!p.pagas,
+      !!p.adicionar, !!p.editar, !!p.remover, !!p.admin,
+      JSON.stringify(Array.isArray(p.verUsuarios) ? p.verUsuarios : [])
+    ]);
   });
   (corpo.despesas || []).forEach((d) => {
-    abaDespesas.appendRow([d.id, d.valor, d.dono, d.data, d.pagamento, d.motivo, d.notas, d.pago, d.pagoEm || ""]);
+    abaDespesas.appendRow([
+      d.id, d.valor, d.dono, d.data, d.pagamento,
+      d.motivo, d.notas, d.pago, d.pagoEm || "",
+      JSON.stringify(Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [])
+    ]);
   });
 
   return resposta({ ok: true });
