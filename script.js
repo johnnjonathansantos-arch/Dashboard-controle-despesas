@@ -1,340 +1,184 @@
-/* ==========================================================================
-   Proteção global contra erros de inicialização
-   ========================================================================== */
-window.addEventListener("error", (e) => {
-  const msgEl = document.getElementById("msg-carregando");
-  const btnEl = document.getElementById("btn-tentar-novamente");
-  const telaEl = document.getElementById("tela-carregando");
-  if (telaEl && !telaEl.hidden) {
-    if (msgEl) msgEl.textContent = "⚠️ Erro: " + (e.message || "falha ao carregar o script.");
-    if (btnEl) btnEl.hidden = false;
-  }
-});
-
 "use strict";
 
 /* ==========================================================================
-   Controle de Despesas
-   Armazena os dados no Google Sheets via Apps Script.
-   Enquanto a URL não estiver configurada, usa localStorage como fallback.
+   CONTROLE DE DESPESAS — script principal
+   Google Sheets via Apps Script como banco de dados
    ========================================================================== */
 
-/* ---------- Chaves de armazenamento local ---------- */
-const CHAVE_SHEETS_URL = "fin_sheets_url";   // URL do web app do Apps Script
-const CHAVE_SESSAO_UID = "fin_uid";          // id do usuário logado (persiste entre recargas)
-const CHAVE_USUARIOS   = "fin_usuarios";     // fallback local
-const CHAVE_DESPESAS   = "fin_despesas";     // fallback local
-const CHAVE_CONFIG     = "fin_config";       // fallback local
+// ---------- Utilitário: seleciona elemento por id com segurança ----------
+function $(id) { return document.getElementById(id); }
+function on(id, ev, fn) { const el = $(id); if (el) el.addEventListener(ev, fn); }
 
-/* ---------- URL do Google Sheets atualizado ----------
-   A URL abaixo já está configurada. Se precisar trocar a planilha,
-   altere este valor ou use o botão "Alterar URL" nas Configurações.
-   ----------------------------------------------------------------- */
-const SHEETS_URL_PADRAO = "https://script.google.com/macros/s/AKfycbwqJSlUZnqkZAm2Q4I5rYgU8K7QMRirw80OchJoqXqU-jsV4V7XwDLgvOIdsPCuNia8/exec";
-let SHEETS_URL = localStorage.getItem(CHAVE_SHEETS_URL) || SHEETS_URL_PADRAO;
-const MODO_SHEETS = () => !!SHEETS_URL;
+// ---------- URL do Apps Script ----------
+const SHEETS_URL = "https://script.google.com/macros/s/AKfycbwqJSlUZnqkZAm2Q4I5rYgU8K7QMRirw80OchJoqXqU-jsV4V7XwDLgvOIdsPCuNia8/exec";
+const CHAVE_UID  = "fin_uid";
+const CHAVE_TEMA = "fin_tema";
 
-// Garante que a URL padrão fique salva no localStorage
-if (!localStorage.getItem(CHAVE_SHEETS_URL)) {
-  localStorage.setItem(CHAVE_SHEETS_URL, SHEETS_URL_PADRAO);
-}
-
-/* ---------- Constantes ---------- */
-const PAGAMENTOS = {
-  debito:   "Cartão de débito",
-  credito:  "Cartão de crédito",
-  pix:      "Pix",
-  dinheiro: "Dinheiro",
-  depois:   "Pagar depois",
-};
-
-const CAMPOS = {
-  valor:     "Valor",
-  dono:      "Dono da despesa",
-  data:      "Data da compra",
-  pagamento: "Forma de pagamento",
-  motivo:    "Motivo",
-  notas:     "Anotações",
-};
-
-const OBRIGATORIOS_PADRAO = {
-  valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false,
-};
-
-const PERMISSOES = [
-  ["ver",         "Ver despesas de todos"],
-  ["despesas",    "Aba Despesas"],
-  ["pagas",       "Aba Pagas"],
-  ["adicionar",   "Adicionar"],
-  ["editar",      "Editar"],
-  ["remover",     "Remover"],
-  ["admin",       "Administrar"],
-  // verUsuarios não entra aqui — é gerenciado separadamente na tabela
-];
-
-const $ = (id) => document.getElementById(id);
-
-/* ---------- localStorage helpers ---------- */
-function ler(chave, padrao) {
-  try {
-    const v = localStorage.getItem(chave);
-    return v ? JSON.parse(v) : padrao;
-  } catch { return padrao; }
-}
-function gravar(chave, valor) {
-  try { localStorage.setItem(chave, JSON.stringify(valor)); } catch {}
-}
-
-/* Estado: controla se já existe ao menos um usuário na planilha */
-let planilhaTemUsuarios = true; // assume true até consultar o servidor
-let usuarios   = ler(CHAVE_USUARIOS, []);
-let despesas   = ler(CHAVE_DESPESAS, []);
-let config     = { ...OBRIGATORIOS_PADRAO, ...ler(CHAVE_CONFIG, {}), valor: true };
-/* donos cadastrados — carregados da config */
+// ---------- Estado global ----------
+let atual           = null;   // usuário logado
+let usuarios        = [];
+let despesas        = [];
+let config          = {};
 let donosCadastrados = [];
-let atual      = null;
-let visao      = "despesas";
-let editandoId = null;
-let ultimaLista = [];
-const selecionadas = new Set();
+let visao           = "despesas";
+let editandoId      = null;
+let ultimaLista     = [];
+let planilhaTemUsuarios = true;
+const selecionadas  = new Set();
 
+// ---------- Modal de compartilhamento ----------
+let _modalDespesaId    = null;
+let _modalSelecionados = new Set();
+
+// ---------- Constantes ----------
+const PAGAMENTOS = {
+  debito: "Cartão de débito", credito: "Cartão de crédito",
+  pix: "Pix", dinheiro: "Dinheiro", depois: "Pagar depois",
+};
+const CAMPOS = {
+  valor: "Valor", dono: "Dono da despesa", data: "Data da compra",
+  pagamento: "Forma de pagamento", motivo: "Motivo", notas: "Anotações",
+};
+const OBRIG_PADRAO = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false };
+const PERMISSOES = [
+  ["ver","Ver despesas de todos"], ["despesas","Aba Despesas"], ["pagas","Aba Pagas"],
+  ["adicionar","Adicionar"], ["editar","Editar"], ["remover","Remover"], ["admin","Administrar"],
+];
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
-function novoId() {
-  return Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-}
+// ---------- Helpers ----------
 function hojeISO() {
-  const d = new Date();
-  d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+  const d = new Date(); d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
   return d.toISOString().slice(0, 10);
 }
-function formatarData(iso) {
-  if (!iso || iso === "" || iso === "undefined") return "—";
-
-  // Tenta extrair "AAAA-MM-DD" de qualquer string que contenha uma data
-  if (typeof iso === "string") {
-    // Formato correto: "2026-12-02"
-    const m1 = iso.match(/^(\d{4})-(\d{2})-(\d{2})/);
-    if (m1) return `${m1[3]}/${m1[2]}/${m1[1]}`;
-
-    // Formato do Date.toString(): "Wed Dec 02 2026 00:00:00 GMT..."
-    const d = new Date(iso);
-    if (!isNaN(d.getTime())) {
-      // Usa UTC para evitar deslocamento de fuso
-      const dia = String(d.getUTCDate()).padStart(2, "0");
-      const mes = String(d.getUTCMonth() + 1).padStart(2, "0");
-      const ano = d.getUTCFullYear();
-      return `${dia}/${mes}/${ano}`;
-    }
+function formatarData(v) {
+  if (!v || v === "undefined" || v === "") return "—";
+  if (typeof v === "string") {
+    const m = v.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    const d = new Date(v);
+    if (!isNaN(d.getTime())) return `${String(d.getUTCDate()).padStart(2,"0")}/${String(d.getUTCMonth()+1).padStart(2,"0")}/${d.getUTCFullYear()}`;
   }
-
-  // Se vier como objeto Date diretamente
-  if (iso instanceof Date && !isNaN(iso.getTime())) {
-    const dia = String(iso.getUTCDate()).padStart(2, "0");
-    const mes = String(iso.getUTCMonth() + 1).padStart(2, "0");
-    const ano = iso.getUTCFullYear();
-    return `${dia}/${mes}/${ano}`;
-  }
-
+  if (v instanceof Date && !isNaN(v)) return `${String(v.getUTCDate()).padStart(2,"0")}/${String(v.getUTCMonth()+1).padStart(2,"0")}/${v.getUTCFullYear()}`;
   return "—";
 }
+function normalizarData(v) {
+  if (!v || v === "undefined" || v === "") return "";
+  if (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const d = new Date(v);
+  if (isNaN(d.getTime())) return "";
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth()+1).padStart(2,"0")}-${String(d.getUTCDate()).padStart(2,"0")}`;
+}
+function parseJSON(v, fb) { try { const r = JSON.parse(String(v||"")); return r ?? fb; } catch { return fb; } }
+function pode(p) {
+  if (!atual) return false;
+  if (atual.perm.admin) return true;
+  if ((p==="despesas"||p==="pagas") && atual.perm[p] === undefined) return true;
+  return !!atual.perm[p];
+}
 
-/* ==========================================================================
-   Comunicação com Google Sheets (Apps Script)
-   ========================================================================== */
+// ---------- SHA-256 puro (modo offline) ----------
+const K256=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
+function sha256Puro(txt){const b=new TextEncoder().encode(txt),l=b.length,t=(((l+8)>>6)+1)<<6,u=new Uint8Array(t);u.set(b);u[l]=0x80;const v=new DataView(u.buffer);v.setUint32(t-8,Math.floor(l*8/0x100000000));v.setUint32(t-4,(l*8)>>>0);const H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19],w=new Array(64),r=(x,n)=>(x>>>n)|(x<<(32-n));for(let i=0;i<t;i+=64){for(let j=0;j<16;j++)w[j]=v.getUint32(i+j*4);for(let j=16;j<64;j++){const s0=r(w[j-15],7)^r(w[j-15],18)^(w[j-15]>>>3),s1=r(w[j-2],17)^r(w[j-2],19)^(w[j-2]>>>10);w[j]=(w[j-16]+s0+w[j-7]+s1)|0}let[a,b,c,d,e,f,g,h]=H;for(let j=0;j<64;j++){const S1=r(e,6)^r(e,11)^r(e,25),ch=(e&f)^(~e&g),t1=(h+S1+ch+K256[j]+w[j])|0,S0=r(a,2)^r(a,13)^r(a,22),maj=(a&b)^(a&c)^(b&c),t2=(S0+maj)|0;h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0}H[0]=(H[0]+a)|0;H[1]=(H[1]+b)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0}return H.map(x=>(x>>>0).toString(16).padStart(8,"0")).join("")}
+async function hashSenha(t){if(window.crypto?.subtle){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,"0")).join("")}catch{}}return sha256Puro(t)}
 
-async function sheetsGET(params) {
+// ==========================================================================
+// COMUNICAÇÃO COM O APPS SCRIPT
+// ==========================================================================
+async function apiGET(params) {
   const url = new URL(SHEETS_URL);
-  Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+  Object.entries(params).forEach(([k,v]) => url.searchParams.set(k, v));
+  const ctrl = new AbortController();
+  const tmr  = setTimeout(() => ctrl.abort(), 15000);
   try {
-    const res  = await fetch(url.toString(), { redirect: "follow", signal: controller.signal });
+    const res  = await fetch(url.toString(), { redirect: "follow", signal: ctrl.signal });
     const json = await res.json();
     if (json.erro) throw new Error(json.erro);
     return json;
-  } finally {
-    clearTimeout(timer);
-  }
+  } finally { clearTimeout(tmr); }
 }
-
-async function sheetsPOST(corpo) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
+async function apiPOST(corpo) {
+  const ctrl = new AbortController();
+  const tmr  = setTimeout(() => ctrl.abort(), 15000);
   try {
     const res  = await fetch(SHEETS_URL, {
-      method:   "POST",
-      redirect: "follow",
-      headers:  { "Content-Type": "text/plain" },
-      body:     JSON.stringify(corpo),
-      signal:   controller.signal,
+      method: "POST", redirect: "follow",
+      headers: { "Content-Type": "text/plain" },
+      body: JSON.stringify(corpo), signal: ctrl.signal,
     });
     const json = await res.json();
     if (json.erro) throw new Error(json.erro);
     return json;
-  } finally {
-    clearTimeout(timer);
-  }
+  } finally { clearTimeout(tmr); }
 }
-
 async function carregarDados() {
-  if (!MODO_SHEETS()) return;
-  const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
-  const res = await sheetsGET({ acao: "dados", uid });
-
-  // Normaliza datas e campo compartilhadoCom
-  despesas = (res.despesas || []).map((d) => ({
+  const uid = localStorage.getItem(CHAVE_UID) || (atual?.id) || "";
+  const res = await apiGET({ acao: "dados", uid });
+  despesas = (res.despesas || []).map(d => ({
     ...d,
-    data:             normalizarDataISO(d.data),
-    pagoEm:           normalizarDataISO(d.pagoEm),
+    data:             normalizarData(d.data),
+    pagoEm:           normalizarData(d.pagoEm),
     compartilhadoCom: Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [],
   }));
-
-  config = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
-  donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : [];
+  config          = { ...OBRIG_PADRAO, ...(res.config || {}), valor: true };
+  donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : [];
   if (res.usuarios) usuarios = res.usuarios;
 }
 
-// Converte qualquer formato de data para "AAAA-MM-DD" ou ""
-function normalizarDataISO(valor) {
-  if (!valor || valor === "undefined" || valor === "") return "";
-  if (typeof valor === "string" && /^\d{4}-\d{2}-\d{2}$/.test(valor)) return valor;
-  const d = new Date(valor);
-  if (isNaN(d.getTime())) return "";
-  const ano = d.getUTCFullYear();
-  const mes = String(d.getUTCMonth() + 1).padStart(2, "0");
-  const dia = String(d.getUTCDate()).padStart(2, "0");
-  return `${ano}-${mes}-${dia}`;
+// ==========================================================================
+// OVERLAY DE CARREGAMENTO
+// ==========================================================================
+function overlay(ativo, txt) {
+  const el = $("overlay-carregando");
+  if (!el) return;
+  if (ativo) { const p = el.querySelector("p"); if (p) p.textContent = txt || "Carregando…"; el.hidden = false; }
+  else el.hidden = true;
 }
 
-/* ==========================================================================
-   Hash de senha (modo local)
-   ========================================================================== */
-
-const K256 = [
-  0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
-  0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
-  0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
-  0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
-  0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
-  0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
-  0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
-  0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
-];
-function sha256Puro(texto) {
-  const bytes = new TextEncoder().encode(texto);
-  const len = bytes.length;
-  const total = (((len + 8) >> 6) + 1) << 6;
-  const buf = new Uint8Array(total); buf.set(bytes); buf[len] = 0x80;
-  const view = new DataView(buf.buffer);
-  view.setUint32(total - 8, Math.floor((len * 8) / 0x100000000));
-  view.setUint32(total - 4, (len * 8) >>> 0);
-  const H = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
-  const w = new Array(64);
-  const rotr = (x, n) => (x >>> n) | (x << (32 - n));
-  for (let i = 0; i < total; i += 64) {
-    for (let t = 0; t < 16; t++) w[t] = view.getUint32(i + t * 4);
-    for (let t = 16; t < 64; t++) {
-      const s0 = rotr(w[t-15],7)^rotr(w[t-15],18)^(w[t-15]>>>3);
-      const s1 = rotr(w[t-2],17)^rotr(w[t-2],19)^(w[t-2]>>>10);
-      w[t] = (w[t-16]+s0+w[t-7]+s1)|0;
-    }
-    let [a,b,c,d,e,f,g,h] = H;
-    for (let t = 0; t < 64; t++) {
-      const S1=rotr(e,6)^rotr(e,11)^rotr(e,25), ch=(e&f)^(~e&g);
-      const t1=(h+S1+ch+K256[t]+w[t])|0;
-      const S0=rotr(a,2)^rotr(a,13)^rotr(a,22), maj=(a&b)^(a&c)^(b&c);
-      const t2=(S0+maj)|0;
-      h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0;
-    }
-    H[0]=(H[0]+a)|0;H[1]=(H[1]+b)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;
-    H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0;
-  }
-  return H.map((x)=>(x>>>0).toString(16).padStart(8,"0")).join("");
+// ==========================================================================
+// TEMA
+// ==========================================================================
+function aplicarTema(escuro) {
+  document.documentElement.setAttribute("data-tema", escuro ? "escuro" : "claro");
+  const btn = $("btn-tema"); if (btn) btn.textContent = escuro ? "☀️" : "🌙";
+  localStorage.setItem(CHAVE_TEMA, escuro ? "escuro" : "claro");
 }
-async function hashSenha(texto) {
-  if (window.crypto && crypto.subtle) {
-    try {
-      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(texto));
-      return Array.from(new Uint8Array(buf)).map((b)=>b.toString(16).padStart(2,"0")).join("");
-    } catch {}
-  }
-  return sha256Puro(texto);
-}
+(function() {
+  const s = localStorage.getItem(CHAVE_TEMA);
+  const esc = window.matchMedia("(prefers-color-scheme: dark)").matches;
+  aplicarTema(s ? s === "escuro" : esc);
+})();
+on("btn-tema", "click", () => aplicarTema(document.documentElement.getAttribute("data-tema") !== "escuro"));
 
-/* ==========================================================================
-   Tela de configuração da URL
-   ========================================================================== */
-
-function mostrarTelaURL(mensagem) {
-  $("tela-login").hidden = true;
-  $("tela-app").hidden   = true;
-  $("tela-url").hidden   = false;
-  $("url-atual").value   = SHEETS_URL;
-  if (mensagem) $("url-erro").textContent = mensagem;
-  else $("url-erro").textContent = "";
-}
-
-$("form-url").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const url = $("url-atual").value.trim();
-  if (!url.startsWith("https://script.google.com/macros/s/")) {
-    $("url-erro").textContent = "URL inválida. Deve começar com https://script.google.com/macros/s/";
-    return;
-  }
-  $("url-erro").textContent = "Testando conexão…";
-  try {
-    SHEETS_URL = url;
-    const status = await sheetsGET({ acao: "status" });
-    localStorage.setItem(CHAVE_SHEETS_URL, url);
-    $("tela-url").hidden = true;
-    iniciarApp(status.temUsuarios);
-  } catch {
-    $("url-erro").textContent = "Não consegui conectar. Verifique a URL e se o script está publicado como 'Qualquer pessoa'.";
-  }
-});
-
-$("btn-url-pular").addEventListener("click", () => {
-  $("tela-url").hidden = true;
-  mostrarLogin(usuarios.length === 0);
-});
-
-/* ==========================================================================
-   Login
-   ========================================================================== */
-
+// ==========================================================================
+// LOGIN / SESSÃO
+// ==========================================================================
 function mostrarLogin(primeiro) {
   atual = null;
-  $("tela-app").hidden   = true;
-  $("tela-url").hidden   = true;
-  $("tela-login").hidden = false;
+  $("tela-carregando").hidden = true;
+  $("tela-app").hidden        = true;
+  $("tela-url").hidden        = true;
+  $("tela-login").hidden      = false;
   $("login-titulo").textContent = primeiro ? "Criar acesso" : "Entrar";
   $("login-botao").textContent  = primeiro ? "Criar acesso" : "Entrar";
-  $("login-dica").textContent   = primeiro
-    ? "Primeiro acesso: este usuário será o administrador."
-    : "";
-  $("login-importar").hidden  = !primeiro;
-  $("login-erro").textContent = "";
+  $("login-dica").textContent   = primeiro ? "Primeiro acesso: este usuário será o administrador." : "";
+  $("login-importar").hidden    = !primeiro;
+  $("login-erro").textContent   = "";
   $("form-login").reset();
   $("login-usuario").focus();
 }
 
 async function entrar(usuario) {
   atual = usuario;
-  localStorage.setItem(CHAVE_SESSAO_UID, usuario.id);
-
-  if (MODO_SHEETS()) {
-    mostrarOverlay(true, "Entrando…");
-    try {
-      await carregarDados();
-    } catch {
-      mostrarOverlay(false);
-      $("login-erro").textContent = "Não foi possível carregar os dados. Verifique a conexão.";
-      return;
-    }
-    mostrarOverlay(false);
+  localStorage.setItem(CHAVE_UID, usuario.id);
+  overlay(true, "Carregando dados…");
+  try { await carregarDados(); }
+  catch {
+    overlay(false);
+    $("login-erro").textContent = "Não foi possível carregar os dados. Verifique a conexão.";
+    return;
   }
-
+  overlay(false);
   $("tela-login").hidden = true;
   $("tela-app").hidden   = false;
   $("usuario-logado").textContent = usuario.usuario;
@@ -344,476 +188,234 @@ async function entrar(usuario) {
   renderizar();
 }
 
-$("form-login").addEventListener("submit", async (e) => {
+on("form-login", "submit", async (e) => {
   e.preventDefault();
   const nome  = $("login-usuario").value.trim();
   const senha = $("login-senha").value;
   $("login-erro").textContent = "";
-
-  if (MODO_SHEETS()) {
-    try {
-      let res;
-      if (!planilhaTemUsuarios) {
-        res = await sheetsPOST({ acao: "primeiro-acesso", usuario: nome, senha });
-        planilhaTemUsuarios = true;
-      } else {
-        res = await sheetsPOST({ acao: "login", usuario: nome, senha });
-      }
-      await entrar(res.usuario);
-    } catch (err) {
-      $("login-erro").textContent = err.message || "Erro ao entrar.";
+  overlay(true, "Entrando…");
+  try {
+    let res;
+    if (!planilhaTemUsuarios) {
+      res = await apiPOST({ acao: "primeiro-acesso", usuario: nome, senha });
+      planilhaTemUsuarios = true;
+    } else {
+      res = await apiPOST({ acao: "login", usuario: nome, senha });
     }
-    return;
+    overlay(false);
+    await entrar(res.usuario);
+  } catch (err) {
+    overlay(false);
+    $("login-erro").textContent = err.message || "Erro ao entrar.";
   }
-
-  /* Modo local (sem URL configurada) */
-  const hash = await hashSenha(senha);
-  if (usuarios.length === 0) {
-    const admin = {
-      id: novoId(), usuario: nome, hash,
-      perm: { ver: true, despesas: true, pagas: true, adicionar: true, editar: true, remover: true, admin: true },
-    };
-    usuarios.push(admin);
-    gravar(CHAVE_USUARIOS, usuarios);
-    await entrar(admin);
-    return;
-  }
-  const achado = usuarios.find(
-    (u) => u.usuario.toLowerCase() === nome.toLowerCase() && u.hash === hash
-  );
-  if (achado) await entrar(achado);
-  else $("login-erro").textContent = "Usuário ou senha incorretos.";
 });
 
-$("btn-sair").addEventListener("click", () => {
-  localStorage.removeItem(CHAVE_SESSAO_UID);
+on("btn-sair", "click", () => {
+  localStorage.removeItem(CHAVE_UID);
   atual = null;
   mostrarLogin(usuarios.length === 0);
 });
 
-/* Botão "Alterar URL" na aba de configurações */
-document.addEventListener("click", (e) => {
-  if (e.target && e.target.id === "btn-alterar-url") mostrarTelaURL();
+// ==========================================================================
+// URL (tela secundária para trocar o Apps Script)
+// ==========================================================================
+on("form-url", "submit", async (e) => {
+  e.preventDefault();
+  // Funcionalidade removida da tela principal — mantido por compatibilidade
+  $("tela-url").hidden = true;
+  mostrarLogin(usuarios.length === 0);
+});
+on("btn-url-pular", "click", () => {
+  $("tela-url").hidden = true;
+  mostrarLogin(usuarios.length === 0);
 });
 
-/* ============================================================
-   Tema escuro
-   ============================================================ */
-const CHAVE_TEMA = "fin_tema";
-
-function aplicarTema(escuro) {
-  document.documentElement.setAttribute("data-tema", escuro ? "escuro" : "claro");
-  const btn = $("btn-tema");
-  if (btn) btn.textContent = escuro ? "☀️" : "🌙";
-  localStorage.setItem(CHAVE_TEMA, escuro ? "escuro" : "claro");
-}
-
-// Aplica o tema salvo (ou o preferido pelo sistema) ao carregar
-(function() {
-  const salvo = localStorage.getItem(CHAVE_TEMA);
-  const escuroSistema = window.matchMedia("(prefers-color-scheme: dark)").matches;
-  aplicarTema(salvo ? salvo === "escuro" : escuroSistema);
-})();
-
-$("btn-tema").addEventListener("click", () => {
-  const escuroAtual = document.documentElement.getAttribute("data-tema") === "escuro";
-  aplicarTema(!escuroAtual);
-});
-
-/* ==========================================================================
-   Abas
-   ========================================================================== */
-
-function atualizarTextosDaVisao() {
-  const pagas = visao === "pagas";
-  $("t-resumo").textContent = pagas ? "Total pago" : "Total";
-  $("t-lista").textContent  = pagas ? "Despesas pagas" : "Despesas";
-  $("th-pago-em").hidden    = !pagas;
-  $("btn-pagas").hidden     = pagas;
-  $("btn-nao-pagas").hidden = !pagas;
-}
-
-function trocarAba(nome) {
-  // Redireciona se não tiver permissão
-  if (nome === "config"   && !pode("admin"))    nome = primeiraAbaPermitida();
-  if (nome === "despesas" && !pode("despesas")) nome = primeiraAbaPermitida();
-  if (nome === "pagas"    && !pode("pagas"))    nome = primeiraAbaPermitida();
-
-  const lista = nome === "despesas" || nome === "pagas";
-  $("aba-despesas").hidden = !lista;
-  $("aba-config").hidden   = nome !== "config";
-  document.querySelectorAll(".aba").forEach((b) =>
-    b.classList.toggle("ativa", b.dataset.aba === nome)
-  );
-  if (lista) {
-    visao = nome;
-    limparFiltros();
-    selecionadas.clear();
-    editandoId = null;
-    $("form-despesa").reset();
-    prepararFormulario();
-    atualizarTextosDaVisao();
-    renderizar();
-  }
-  if (nome === "config") renderizarConfig();
-}
-
+// ==========================================================================
+// ABAS
+// ==========================================================================
 function primeiraAbaPermitida() {
   if (pode("despesas")) return "despesas";
   if (pode("pagas"))    return "pagas";
   if (pode("admin"))    return "config";
-  return "despesas"; // fallback
+  return "despesas";
 }
-
 function atualizarVisibilidadeAbas() {
-  const btnDespesas = document.querySelector(".aba[data-aba='despesas']");
-  const btnPagas    = document.querySelector(".aba[data-aba='pagas']");
-  if (btnDespesas) btnDespesas.hidden = !pode("despesas");
-  if (btnPagas)    btnPagas.hidden    = !pode("pagas");
-  $("aba-config-btn").hidden = !pode("admin");
+  const bd = document.querySelector(".aba[data-aba='despesas']");
+  const bp = document.querySelector(".aba[data-aba='pagas']");
+  if (bd) bd.hidden = !pode("despesas");
+  if (bp) bp.hidden = !pode("pagas");
+  const bc = $("aba-config-btn"); if (bc) bc.hidden = !pode("admin");
 }
-document.querySelectorAll(".aba").forEach((b) =>
-  b.addEventListener("click", () => trocarAba(b.dataset.aba))
-);
-
-/* ==========================================================================
-   Formulário de despesa
-   ========================================================================== */
-
-const CAMPO_INPUT = {
-  valor: "d-valor", dono: "d-dono", data: "d-data",
-  pagamento: "d-pagamento", motivo: "d-motivo", notas: "d-notas",
-};
-
-function prepararFormulario() {
-  Object.entries(CAMPO_INPUT).forEach(([campo, id]) => {
-    $(id).required = !!config[campo];
-  });
-  document.querySelectorAll("label[data-campo]").forEach((l) =>
-    l.classList.toggle("obrig", !!config[l.dataset.campo])
-  );
-  atualizarPainelForm();
-
-  const donoFixo = !pode("ver");
-  // Popular select de donos
-  const selectDono = $("d-dono");
-  const donoAtual  = selectDono.value;
-  selectDono.replaceChildren(new Option("Selecione o dono", ""));
-  donosCadastrados.forEach((n) => selectDono.append(new Option(n, n)));
-  if (donoFixo) {
-    selectDono.value    = atual.usuario;
-    selectDono.disabled = true;
-  } else {
-    selectDono.disabled = false;
-    if (donoAtual && donosCadastrados.includes(donoAtual)) selectDono.value = donoAtual;
+function trocarAba(nome) {
+  if (nome === "config"   && !pode("admin"))    nome = primeiraAbaPermitida();
+  if (nome === "despesas" && !pode("despesas")) nome = primeiraAbaPermitida();
+  if (nome === "pagas"    && !pode("pagas"))    nome = primeiraAbaPermitida();
+  const lista = nome === "despesas" || nome === "pagas";
+  $("aba-despesas").hidden = !lista;
+  $("aba-config").hidden   = nome !== "config";
+  document.querySelectorAll(".aba").forEach(b => b.classList.toggle("ativa", b.dataset.aba === nome));
+  if (lista) {
+    visao = nome;
+    limparFiltros(); selecionadas.clear(); editandoId = null;
+    $("form-despesa").reset();
+    $("bloco-parcelas").hidden = true;
+    atualizarTextosDaVisao();
+    prepararFormulario();
+    renderizar();
   }
-  $("d-data").value    = hojeISO();
-  $("despesa-erro").textContent = "";
-
-  const editando = editandoId !== null;
-  $("t-nova").textContent         = editando ? "Editar despesa"    : "Nova despesa";
-  $("btn-salvar").textContent     = editando ? "Salvar alterações" : "Adicionar despesa";
-  $("btn-cancelar-edicao").hidden = !editando;
+  if (nome === "config") renderizarConfig();
 }
+function atualizarTextosDaVisao() {
+  const p = visao === "pagas";
+  $("t-resumo").textContent  = p ? "Total pago" : "Total";
+  $("t-lista").textContent   = p ? "Despesas pagas" : "Despesas";
+  $("th-pago-em").hidden     = !p;
+  $("btn-pagas").hidden      = p;
+  $("btn-nao-pagas").hidden  = !p;
+}
+document.querySelectorAll(".aba").forEach(b => b.addEventListener("click", () => trocarAba(b.dataset.aba)));
 
-function atualizarPainelForm() {
+// ==========================================================================
+// FORMULÁRIO DE DESPESA
+// ==========================================================================
+function prepararFormulario() {
+  if (!atual) return;
+  Object.entries({ valor:"d-valor",dono:"d-dono",data:"d-data",pagamento:"d-pagamento",motivo:"d-motivo",notas:"d-notas" })
+    .forEach(([campo, id]) => { const el = $(id); if (el) el.required = !!config[campo]; });
+  document.querySelectorAll("label[data-campo]").forEach(l => l.classList.toggle("obrig", !!config[l.dataset.campo]));
+
   const mostrar = editandoId !== null || (visao === "despesas" && pode("adicionar"));
   $("painel-nova").hidden = !mostrar;
   $("colunas").classList.toggle("sem-form", !mostrar);
-}
 
-function entrarModoEdicao(d) {
-  if (!pode("editar")) return;
-  editandoId = d.id;
-  prepararFormulario();
-  $("d-valor").value     = d.valor;
-  $("d-dono").value      = d.dono === "Sem dono" && !config.dono ? "" : d.dono;
-  $("d-data").value      = d.data || "";
-  $("d-pagamento").value = d.pagamento || "";
-  $("d-motivo").value    = d.motivo || "";
-  $("d-notas").value     = d.notas  || "";
-  const reduzir = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  $("painel-nova").scrollIntoView({ behavior: reduzir ? "auto" : "smooth", block: "start" });
-  $("d-valor").focus({ preventScroll: true });
-}
+  // Popula select de donos
+  const sel = $("d-dono");
+  if (sel) {
+    const anterior = sel.value;
+    sel.replaceChildren(new Option("Selecione o dono", ""));
+    donosCadastrados.forEach(n => sel.append(new Option(n, n)));
+    const donoFixo = !pode("ver");
+    if (donoFixo) { sel.value = atual.usuario; sel.disabled = true; }
+    else { sel.disabled = false; if (donosCadastrados.includes(anterior)) sel.value = anterior; }
+  }
+  const dat = $("d-data"); if (dat) dat.value = hojeISO();
+  const err = $("despesa-erro"); if (err) err.textContent = "";
 
-function sairModoEdicao() {
-  editandoId = null;
-  $("form-despesa").reset();
-  prepararFormulario();
+  const ed = editandoId !== null;
+  const bs = $("btn-salvar"); if (bs) bs.textContent = ed ? "Salvar alterações" : "Adicionar despesa";
+  const tn = $("t-nova"); if (tn) tn.textContent = ed ? "Editar despesa" : "Nova despesa";
+  const bc = $("btn-cancelar-edicao"); if (bc) bc.hidden = !ed;
 }
-/* ==========================================================================
-   Parcelas (cartão de crédito)
-   ========================================================================== */
+on("btn-cancelar-edicao", "click", () => { editandoId = null; $("form-despesa").reset(); $("bloco-parcelas").hidden = true; prepararFormulario(); });
 
-function atualizarBlocoParcelas() {
-  const credito = $("d-pagamento").value === "credito";
+// Parcelas
+on("d-pagamento", "change", () => {
+  const credito = $("d-pagamento")?.value === "credito";
   $("bloco-parcelas").hidden = !credito;
   if (credito) atualizarPreviewParcela();
-  else $("parcela-preview").textContent = "";
-}
-
+  else { const pp = $("parcela-preview"); if (pp) pp.textContent = ""; }
+});
 function atualizarPreviewParcela() {
-  const valor    = parseFloat($("d-valor").value);
-  const parcelas = parseInt($("d-parcelas").value, 10);
-  if (!valor || !(valor > 0) || parcelas <= 1) {
-    $("parcela-preview").textContent = "";
-    return;
-  }
-  const valorParcela = Math.round((valor / parcelas) * 100) / 100;
-  $("parcela-preview").textContent =
-    `${parcelas}x de ${moeda.format(valorParcela)} · Total: ${moeda.format(valor)}`;
+  const v = parseFloat($("d-valor")?.value);
+  const p = parseInt($("d-parcelas")?.value, 10);
+  const pp = $("parcela-preview"); if (!pp) return;
+  if (!v || v <= 0 || p <= 1) { pp.textContent = ""; return; }
+  pp.textContent = `${p}x de ${moeda.format(Math.round(v/p*100)/100)} · Total: ${moeda.format(v)}`;
+}
+on("d-valor",    "input",  () => { if (!$("bloco-parcelas")?.hidden) atualizarPreviewParcela(); });
+on("d-parcelas", "change", atualizarPreviewParcela);
+
+function gerarDatasParcelas(base, n) {
+  const [ano, mes, dia] = base.split("-").map(Number);
+  return Array.from({length: n}, (_, i) => {
+    let m = mes - 1 + i, a = ano + Math.floor(m/12); m %= 12;
+    const d = Math.min(dia, new Date(a, m+1, 0).getDate());
+    return `${a}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
+  });
 }
 
-$("d-pagamento").addEventListener("change", atualizarBlocoParcelas);
-$("d-valor").addEventListener("input", () => { if (!$("bloco-parcelas").hidden) atualizarPreviewParcela(); });
-$("d-parcelas").addEventListener("change", atualizarPreviewParcela);
-
-/* Gera array de datas mensais a partir de uma data base */
-function gerarDatasParcelas(dataBase, qtd) {
-  const datas = [];
-  const [ano, mes, dia] = dataBase.split("-").map(Number);
-  for (let i = 0; i < qtd; i++) {
-    let m = mes - 1 + i;        // mes 0-indexed
-    let a = ano + Math.floor(m / 12);
-    m = m % 12;
-    // Ajusta dia para o último dia do mês se necessário
-    const ultimoDia = new Date(a, m + 1, 0).getDate();
-    const d = Math.min(dia, ultimoDia);
-    datas.push(`${a}-${String(m + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
-  }
-  return datas;
-}
-
-$("btn-cancelar-edicao").addEventListener("click", sairModoEdicao);
-
-$("form-despesa").addEventListener("submit", async (e) => {
+on("form-despesa", "submit", async (e) => {
   e.preventDefault();
-  const editando = editandoId !== null;
-  if (editando ? !pode("editar") : !pode("adicionar")) return;
-
+  const ed = editandoId !== null;
+  if (ed ? !pode("editar") : !pode("adicionar")) return;
   const valor = parseFloat($("d-valor").value);
-  if (!(valor > 0)) {
-    $("despesa-erro").textContent = "Informe um valor maior que zero.";
-    return;
-  }
+  if (!(valor > 0)) { $("despesa-erro").textContent = "Informe um valor maior que zero."; return; }
+
   const dono = pode("ver") ? $("d-dono").value.trim() : atual.usuario;
-  const pagamento = $("d-pagamento").value;
-  const parcelas  = pagamento === "credito" ? parseInt($("d-parcelas").value, 10) || 1 : 1;
+  const pag  = $("d-pagamento").value;
+  const parc = pag === "credito" ? (parseInt($("d-parcelas")?.value, 10) || 1) : 1;
   const dados = {
-    valor:     Math.round(valor * 100) / 100,
-    dono:      dono || "Sem dono",
-    data:      $("d-data").value,
-    pagamento,
-    motivo:    $("d-motivo").value.trim(),
-    notas:     $("d-notas").value.trim(),
+    valor: Math.round(valor*100)/100, dono: dono || "Sem dono",
+    data: $("d-data").value, pagamento: pag,
+    motivo: $("d-motivo").value.trim(), notas: $("d-notas").value.trim(),
   };
 
-  setBloqueio(true, "Salvando…");
+  overlay(true, ed ? "Salvando…" : parc > 1 ? `Salvando ${parc} parcelas…` : "Salvando…");
   try {
-    if (MODO_SHEETS()) {
-      if (editando) {
-        await sheetsPOST({ acao: "despesa-editar", id: editandoId, ...dados });
-        await carregarDados();
-      } else if (parcelas > 1) {
-        // Gera múltiplas despesas, uma por parcela
-        const valorParcela = Math.round((dados.valor / parcelas) * 100) / 100;
-        // Distribui centavos restantes na última parcela
-        const somaBase     = valorParcela * (parcelas - 1);
-        const ultimaParc   = Math.round((dados.valor - somaBase) * 100) / 100;
-        const datas        = gerarDatasParcelas(dados.data, parcelas);
-        const motivoBase   = dados.motivo || "Despesa";
-        setBloqueio(true, `Salvando parcela 1 de ${parcelas}…`);
-        for (let i = 0; i < parcelas; i++) {
-          setBloqueio(true, `Salvando parcela ${i + 1} de ${parcelas}…`);
-          await sheetsPOST({
-            acao:      "despesa-adicionar",
-            valor:     i === parcelas - 1 ? ultimaParc : valorParcela,
-            dono:      dados.dono,
-            data:      datas[i],
-            pagamento: dados.pagamento,
-            motivo:    `${motivoBase} (${i + 1}/${parcelas})`,
-            notas:     dados.notas,
-          });
-        }
-        await carregarDados();
-      } else {
-        await sheetsPOST({ acao: "despesa-adicionar", ...dados });
-        await carregarDados();
+    if (ed) {
+      await apiPOST({ acao: "despesa-editar", id: editandoId, ...dados });
+    } else if (parc > 1) {
+      const vp  = Math.round(valor/parc*100)/100;
+      const ult = Math.round((valor - vp*(parc-1))*100)/100;
+      const dts = gerarDatasParcelas(dados.data, parc);
+      const mot = dados.motivo || "Despesa";
+      for (let i = 0; i < parc; i++) {
+        overlay(true, `Salvando parcela ${i+1} de ${parc}…`);
+        await apiPOST({ acao: "despesa-adicionar", ...dados, valor: i===parc-1?ult:vp, data: dts[i], motivo: `${mot} (${i+1}/${parc})` });
       }
     } else {
-      if (editando) {
-        const ex = despesas.find((x) => x.id === editandoId);
-        if (ex) Object.assign(ex, dados);
-      } else if (parcelas > 1) {
-        const valorParcela = Math.round((dados.valor / parcelas) * 100) / 100;
-        const somaBase     = valorParcela * (parcelas - 1);
-        const ultimaParc   = Math.round((dados.valor - somaBase) * 100) / 100;
-        const datas        = gerarDatasParcelas(dados.data, parcelas);
-        const motivoBase   = dados.motivo || "Despesa";
-        for (let i = 0; i < parcelas; i++) {
-          despesas.push({
-            id:        novoId(),
-            valor:     i === parcelas - 1 ? ultimaParc : valorParcela,
-            dono:      dados.dono,
-            data:      datas[i],
-            pagamento: dados.pagamento,
-            motivo:    `${motivoBase} (${i + 1}/${parcelas})`,
-            notas:     dados.notas,
-            pago:      false,
-            pagoEm:    "",
-          });
-        }
-      } else {
-        despesas.push({ id: novoId(), ...dados, pago: false, pagoEm: "" });
-      }
-      gravar(CHAVE_DESPESAS, despesas);
+      await apiPOST({ acao: "despesa-adicionar", ...dados });
     }
+    await carregarDados();
     editandoId = null;
     e.target.reset();
-    atualizarBlocoParcelas();
+    $("bloco-parcelas").hidden = true;
     prepararFormulario();
-    if (!editando) $("d-valor").focus();
     renderizar();
   } catch (err) {
-    $("despesa-erro").textContent = err.message || "Erro ao salvar. Tente novamente.";
-  } finally {
-    setBloqueio(false);
-  }
+    const ep = $("despesa-erro"); if (ep) ep.textContent = err.message || "Erro ao salvar.";
+  } finally { overlay(false); }
 });
 
-$("corpo-tabela").addEventListener("click", async (e) => {
-  const btnEditar = e.target.closest("[data-editar]");
-  if (btnEditar) {
-    const d = despesas.find((x) => x.id === btnEditar.dataset.editar);
-    if (d) entrarModoEdicao(d);
+// Cliques na tabela (editar, remover, compartilhar)
+on("corpo-tabela", "click", async (e) => {
+  const btnEd = e.target.closest("[data-editar]");
+  if (btnEd) {
+    const d = despesas.find(x => x.id === btnEd.dataset.editar);
+    if (!d || !pode("editar")) return;
+    editandoId = d.id;
+    prepararFormulario();
+    $("d-valor").value     = d.valor;
+    $("d-dono").value      = d.dono;
+    $("d-data").value      = d.data || "";
+    $("d-pagamento").value = d.pagamento || "";
+    $("d-motivo").value    = d.motivo || "";
+    $("d-notas").value     = d.notas || "";
+    $("painel-nova").scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
-  const btnRemover = e.target.closest("[data-remover]");
-  if (btnRemover && pode("remover")) {
+  const btnRm = e.target.closest("[data-remover]");
+  if (btnRm && pode("remover")) {
     if (!confirm("Remover esta despesa?")) return;
-    const id = btnRemover.dataset.remover;
-    setBloqueio(true, "Removendo…");
+    overlay(true, "Removendo…");
     try {
-      if (MODO_SHEETS()) {
-        await sheetsPOST({ acao: "despesa-remover", id });
-        await carregarDados();
-      } else {
-        despesas = despesas.filter((d) => d.id !== id);
-        gravar(CHAVE_DESPESAS, despesas);
-      }
-      selecionadas.delete(id);
-      if (editandoId === id) sairModoEdicao();
-      renderizar();
-    } catch (err) {
-      alert(err.message || "Erro ao remover.");
-    } finally {
-      setBloqueio(false);
-    }
+      await apiPOST({ acao: "despesa-remover", id: btnRm.dataset.remover });
+      selecionadas.delete(btnRm.dataset.remover);
+      if (editandoId === btnRm.dataset.remover) { editandoId = null; prepararFormulario(); }
+      await carregarDados(); renderizar();
+    } catch (err) { alert(err.message || "Erro ao remover."); }
+    finally { overlay(false); }
     return;
   }
-  const btnComp = e.target.closest("[data-compartilhar]");
-  if (btnComp) {
-    const d = despesas.find((x) => x.id === btnComp.dataset.compartilhar);
+  const btnCo = e.target.closest("[data-compartilhar]");
+  if (btnCo) {
+    const d = despesas.find(x => x.id === btnCo.dataset.compartilhar);
     if (d) abrirModalCompartilhar(d);
   }
 });
 
-/* ---------- Indicador de carregamento ---------- */
-function setBloqueio(ativo, texto) {
-  mostrarOverlay(ativo, texto);
-}
-
-function mostrarOverlay(ativo, texto) {
-  const el = $("overlay-carregando");
-  if (ativo) {
-    el.querySelector("p").textContent = texto || "Carregando…";
-    el.hidden = false;
-  } else {
-    el.hidden = true;
-  }
-}
-
-/* ==========================================================================
-   Modal de compartilhamento
-   ========================================================================== */
-
-let _modalDespesaId   = null;
-let _modalSelecionados = new Set();
-
-function abrirModalCompartilhar(d) {
-  _modalDespesaId    = d.id;
-  _modalSelecionados = new Set(Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : []);
-
-  // Monta lista de usuários excluindo o próprio dono e o usuário logado
-  const lista = $("modal-lista-usuarios");
-  const outrosUsuarios = usuarios.filter(
-    (u) => u.usuario.toLowerCase() !== d.dono.toLowerCase() && u.id !== atual.id
-  );
-
-  if (outrosUsuarios.length === 0) {
-    lista.innerHTML = "<li style='padding:12px;color:var(--suave)'>Não há outros usuários cadastrados.</li>";
-  } else {
-    lista.replaceChildren(
-      ...outrosUsuarios.map((u) => {
-        const li  = document.createElement("li");
-        li.classList.toggle("selecionado", _modalSelecionados.has(u.id));
-        const cb  = document.createElement("input"); cb.type = "checkbox";
-        cb.checked = _modalSelecionados.has(u.id);
-        const nome = document.createElement("span"); nome.textContent = u.usuario;
-        li.append(cb, nome);
-        li.addEventListener("click", () => {
-          if (_modalSelecionados.has(u.id)) _modalSelecionados.delete(u.id);
-          else _modalSelecionados.add(u.id);
-          cb.checked = _modalSelecionados.has(u.id);
-          li.classList.toggle("selecionado", cb.checked);
-        });
-        return li;
-      })
-    );
-  }
-
-  $("modal-compartilhar").hidden = false;
-}
-
-function fecharModal() {
-  $("modal-compartilhar").hidden = true;
-  _modalDespesaId    = null;
-  _modalSelecionados = new Set();
-}
-
-$("modal-cancelar").addEventListener("click", fecharModal);
-$("modal-compartilhar").addEventListener("click", (e) => {
-  if (e.target === $("modal-compartilhar")) fecharModal();
-});
-
-$("modal-salvar").addEventListener("click", async () => {
-  if (!_modalDespesaId) return;
-  const ids = [..._modalSelecionados];
-  mostrarOverlay(true, "Compartilhando…");
-  try {
-    if (MODO_SHEETS()) {
-      await sheetsPOST({ acao: "despesa-compartilhar", id: _modalDespesaId, compartilhadoCom: ids });
-      await carregarDados();
-    } else {
-      const d = despesas.find((x) => x.id === _modalDespesaId);
-      if (d) d.compartilhadoCom = ids;
-      gravar(CHAVE_DESPESAS, despesas);
-    }
-    fecharModal();
-    renderizar();
-  } catch (err) {
-    alert(err.message || "Erro ao compartilhar.");
-  } finally {
-    mostrarOverlay(false);
-  }
-});
-
-/* ==========================================================================
-   Seleção e Pagas
-   ========================================================================== */
-
-$("corpo-tabela").addEventListener("change", (e) => {
+// Seleção de linhas
+on("corpo-tabela", "change", (e) => {
   const cb = e.target.closest(".sel-linha");
   if (!cb || !pode("editar")) return;
   if (cb.checked) selecionadas.add(cb.dataset.id);
@@ -821,666 +423,478 @@ $("corpo-tabela").addEventListener("change", (e) => {
   cb.closest("tr").classList.toggle("selecionada", cb.checked);
   atualizarBarraSelecao();
 });
-
-$("sel-todas").addEventListener("change", (e) => {
+on("sel-todas", "change", (e) => {
   if (!pode("editar")) return;
   selecionadas.clear();
-  if (e.target.checked) ultimaLista.forEach((d) => selecionadas.add(d.id));
+  if (e.target.checked) ultimaLista.forEach(d => selecionadas.add(d.id));
   renderizar();
 });
 
-async function marcarPagas(pagas) {
+async function marcarPagas(pago) {
   if (!pode("editar") || selecionadas.size === 0) return;
-  const hoje = hojeISO();
-
-  setBloqueio(true, pagas ? "Marcando como pagas…" : "Desfazendo…");
+  overlay(true, pago ? "Marcando como pagas…" : "Desfazendo…");
   try {
-    if (MODO_SHEETS()) {
-      await sheetsPOST({
-        acao:   "despesa-pagar",
-        ids:    [...selecionadas],
-        pago:   pagas,
-        pagoEm: pagas ? hoje : "",
-      });
-      await carregarDados();
-    } else {
-      despesas.forEach((d) => {
-        if (selecionadas.has(d.id)) { d.pago = pagas; d.pagoEm = pagas ? hoje : ""; }
-      });
-      gravar(CHAVE_DESPESAS, despesas);
-    }
+    await apiPOST({ acao: "despesa-pagar", ids: [...selecionadas], pago, pagoEm: pago ? hojeISO() : "" });
     selecionadas.clear();
-    renderizar();
-  } catch (err) {
-    alert(err.message || "Erro ao atualizar.");
-  } finally {
-    setBloqueio(false);
-  }
+    await carregarDados(); renderizar();
+  } catch (err) { alert(err.message || "Erro."); }
+  finally { overlay(false); }
 }
-$("btn-pagas").addEventListener("click",     () => marcarPagas(true));
-$("btn-nao-pagas").addEventListener("click", () => marcarPagas(false));
+on("btn-pagas",     "click", () => marcarPagas(true));
+on("btn-nao-pagas", "click", () => marcarPagas(false));
 
 function atualizarBarraSelecao() {
-  const podeEditar = pode("editar");
-  $("barra-selecao").hidden = !podeEditar;
-  $("th-sel").hidden        = !podeEditar;
-  const n = selecionadas.size;
-  $("contagem-selecao").textContent =
-    n === 0 ? "Nenhuma despesa selecionada"
-    : n === 1 ? "1 despesa selecionada"
-    : `${n} despesas selecionadas`;
-  $("btn-pagas").disabled     = n === 0;
-  $("btn-nao-pagas").disabled = n === 0;
-  const todas = $("sel-todas");
-  todas.checked       = ultimaLista.length > 0 && n === ultimaLista.length;
-  todas.indeterminate = n > 0 && n < ultimaLista.length;
-  todas.disabled      = ultimaLista.length === 0;
+  const pe = pode("editar");
+  const bs = $("barra-selecao"); if (bs) bs.hidden = !pe;
+  const ts = $("th-sel"); if (ts) ts.hidden = !pe;
+  const n  = selecionadas.size;
+  const cs = $("contagem-selecao");
+  if (cs) cs.textContent = n === 0 ? "Nenhuma despesa selecionada" : n === 1 ? "1 despesa selecionada" : `${n} despesas selecionadas`;
+  const bp  = $("btn-pagas");     if (bp)  bp.disabled  = n === 0;
+  const bnp = $("btn-nao-pagas"); if (bnp) bnp.disabled = n === 0;
+  const st  = $("sel-todas");
+  if (st) { st.checked = ultimaLista.length > 0 && n === ultimaLista.length; st.indeterminate = n > 0 && n < ultimaLista.length; st.disabled = ultimaLista.length === 0; }
 }
 
-/* ==========================================================================
-   Filtros
-   ========================================================================== */
-
-["f-dono","f-pagamento","f-motivo","f-de","f-ate"].forEach((id) =>
-  $(id).addEventListener("input", renderizar)
-);
+// ==========================================================================
+// FILTROS
+// ==========================================================================
 function limparFiltros() {
-  ["f-dono","f-pagamento","f-motivo","f-de","f-ate"].forEach((id) => { $(id).value = ""; });
+  ["f-dono","f-pagamento","f-motivo","f-de","f-ate"].forEach(id => { const el = $(id); if (el) el.value = ""; });
 }
-$("f-limpar").addEventListener("click", () => { limparFiltros(); renderizar(); });
+["f-dono","f-pagamento","f-motivo","f-de","f-ate"].forEach(id => on(id, "input", renderizar));
+on("f-limpar", "click", () => { limparFiltros(); renderizar(); });
 
 function despesasVisiveis() {
   const pagas = visao === "pagas";
   let base = despesas;
-
   if (!pode("ver")) {
     const meuId   = atual.id;
     const meuNome = atual.usuario.toLowerCase();
-    // IDs de usuários cujas despesas posso ver (configurado pelo admin)
     const verIds  = Array.isArray(atual.perm.verUsuarios) ? atual.perm.verUsuarios : [];
-
-    base = despesas.filter((d) => {
-      // É dono
+    base = despesas.filter(d => {
       if (d.dono.toLowerCase() === meuNome) return true;
-      // A despesa foi compartilhada comigo
       if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.includes(meuId)) return true;
-      // Tenho permissão de ver as despesas deste usuário (por ID)
-      if (verIds.length > 0) {
-        const donoUser = usuarios.find((u) => u.usuario.toLowerCase() === d.dono.toLowerCase());
-        if (donoUser && verIds.includes(donoUser.id)) return true;
+      if (verIds.length) {
+        const du = usuarios.find(u => u.usuario.toLowerCase() === d.dono.toLowerCase());
+        if (du && verIds.includes(du.id)) return true;
       }
       return false;
     });
   }
-
-  return base.filter((d) => !!d.pago === pagas);
+  return base.filter(d => !!d.pago === pagas);
 }
-
 function despesasFiltradas(base) {
-  const dono   = $("f-dono").value;
-  const pag    = $("f-pagamento").value;
-  const motivo = $("f-motivo").value.trim().toLowerCase();
-  const de     = $("f-de").value;
-  const ate    = $("f-ate").value;
-  return base.filter((d) =>
+  const dono   = $("f-dono")?.value || "";
+  const pag    = $("f-pagamento")?.value || "";
+  const motivo = ($("f-motivo")?.value || "").trim().toLowerCase();
+  const de     = $("f-de")?.value || "";
+  const ate    = $("f-ate")?.value || "";
+  return base.filter(d =>
     (!dono   || d.dono === dono) &&
     (!pag    || d.pagamento === pag) &&
-    (!motivo || (d.motivo || "").toLowerCase().includes(motivo)) &&
+    (!motivo || (d.motivo||"").toLowerCase().includes(motivo)) &&
     (!de     || (d.data && d.data >= de)) &&
     (!ate    || (d.data && d.data <= ate))
   );
 }
 
-/* ==========================================================================
-   Permissões
-   ========================================================================== */
-
-function pode(permissao) {
-  if (!atual) return false;
-  if (atual.perm.admin) return true;
-  // Compatibilidade: usuários antigos sem perm.despesas/pagas têm acesso por padrão
-  if (permissao === "despesas" && atual.perm.despesas === undefined) return true;
-  if (permissao === "pagas"    && atual.perm.pagas    === undefined) return true;
-  return !!atual.perm[permissao];
+// ==========================================================================
+// RENDERIZAÇÃO
+// ==========================================================================
+function td(txt, cls, lbl) {
+  const el = document.createElement("td");
+  if (cls) el.className = cls;
+  if (lbl) el.dataset.label = lbl;
+  el.textContent = txt;
+  return el;
 }
-
-/* ==========================================================================
-   Renderização
-   ========================================================================== */
-
-function celula(texto, classe, rotulo) {
-  const td = document.createElement("td");
-  if (classe) td.className = classe;
-  if (rotulo) td.dataset.label = rotulo;
-  td.textContent = texto;
-  return td;
+function renderizarResumo(lista, total) {
+  const soma = lista.reduce((s,d) => s+d.valor, 0);
+  $("total-geral").textContent = moeda.format(soma);
+  $("total-info").textContent  = lista.length === total
+    ? `${lista.length} despesa${lista.length===1?"":"s"}`
+    : `${lista.length} de ${total} despesas (filtro ativo)`;
+  const pd = {};
+  lista.forEach(d => { pd[d.dono] = (pd[d.dono]||0) + d.valor; });
+  const linhas = Object.entries(pd).sort((a,b) => b[1]-a[1]);
+  const maior  = linhas[0]?.[1] || 0;
+  $("lista-donos").replaceChildren(...linhas.map(([dono, s]) => {
+    const li = document.createElement("li"); li.className = "dono-linha";
+    const nm = document.createElement("span"); nm.className = "dono-nome"; nm.textContent = dono; nm.title = dono;
+    const br = document.createElement("div");  br.className = "barra";
+    const sp = document.createElement("span"); sp.style.width = (maior ? s/maior*100 : 0)+"%"; br.append(sp);
+    const vl = document.createElement("span"); vl.className = "dono-valor"; vl.textContent = moeda.format(s);
+    li.append(nm, br, vl); return li;
+  }));
 }
-
-function atualizarListaDeDonos(base) {
-  // Monta lista de donos: cadastrados + donos que já existem nas despesas
-  const nomsBase = [...new Set(base.map((d) => d.dono))];
-  const todos    = [...new Set([...donosCadastrados, ...nomsBase])].sort((a, b) => a.localeCompare(b, "pt-BR"));
-
-  const select   = $("f-dono");
-  const atual    = select.value;
-  select.replaceChildren(new Option("Todos", ""));
-  todos.forEach((n) => select.append(new Option(n, n)));
-  select.value = todos.includes(atual) ? atual : "";
-}
-
-function renderizarResumo(lista, totalBase) {
-  const total = lista.reduce((s, d) => s + d.valor, 0);
-  $("total-geral").textContent = moeda.format(total);
-  $("total-info").textContent  =
-    lista.length === totalBase
-      ? `${lista.length} despesa${lista.length === 1 ? "" : "s"}`
-      : `${lista.length} de ${totalBase} despesas (filtro ativo)`;
-
-  const porDono = {};
-  lista.forEach((d) => { porDono[d.dono] = (porDono[d.dono] || 0) + d.valor; });
-  const linhas = Object.entries(porDono).sort((a, b) => b[1] - a[1]);
-  const maior  = linhas.length ? linhas[0][1] : 0;
-
-  $("lista-donos").replaceChildren(
-    ...linhas.map(([dono, soma]) => {
-      const li = document.createElement("li"); li.className = "dono-linha";
-      const nome = document.createElement("span"); nome.className = "dono-nome";
-      nome.textContent = dono; nome.title = dono;
-      const barra = document.createElement("div"); barra.className = "barra";
-      const fill  = document.createElement("span");
-      fill.style.width = (maior ? (soma / maior) * 100 : 0) + "%";
-      barra.append(fill);
-      const val = document.createElement("span"); val.className = "dono-valor";
-      val.textContent = moeda.format(soma);
-      li.append(nome, barra, val);
-      return li;
-    })
-  );
-}
-
-function renderizarTabela(lista, totalBase) {
-  const ordenada    = [...lista].sort((a, b) => (b.data || "").localeCompare(a.data || ""));
-  const podeRemover = pode("remover");
-  const podeEditar  = pode("editar");
-  const pagas       = visao === "pagas";
-
-  $("corpo-tabela").replaceChildren(
-    ...ordenada.map((d) => {
-      const tr = document.createElement("tr");
-      tr.classList.toggle("selecionada", selecionadas.has(d.id));
-
-      if (podeEditar) {
-        const td = document.createElement("td"); td.className = "col-sel"; td.dataset.label = "Selecionar";
-        const cb = document.createElement("input"); cb.type = "checkbox"; cb.className = "sel-linha";
-        cb.dataset.id = d.id; cb.checked = selecionadas.has(d.id);
-        cb.setAttribute("aria-label", `Selecionar despesa: ${d.motivo || d.dono}`);
-        td.append(cb); tr.append(td);
+function renderizarTabela(lista) {
+  const ord  = [...lista].sort((a,b) => (b.data||"").localeCompare(a.data||""));
+  const pEd  = pode("editar"), pRm = pode("remover"), pagas = visao === "pagas";
+  $("corpo-tabela").replaceChildren(...ord.map(d => {
+    const tr = document.createElement("tr");
+    tr.classList.toggle("selecionada", selecionadas.has(d.id));
+    if (pEd) {
+      const tc = document.createElement("td"); tc.className = "col-sel"; tc.dataset.label = "Selecionar";
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.className = "sel-linha";
+      cb.dataset.id = d.id; cb.checked = selecionadas.has(d.id);
+      cb.setAttribute("aria-label", `Selecionar: ${d.motivo||d.dono}`);
+      tc.append(cb); tr.append(tc);
+    }
+    tr.append(
+      td(formatarData(d.data), "data", "Data"),
+      td(d.dono, "", "Dono"),
+      td(d.motivo||"—", "", "Motivo"),
+      td(PAGAMENTOS[d.pagamento]||"—", "", "Pagamento"),
+      td(d.notas, "notas", "Anotações")
+    );
+    if (pagas) tr.append(td(formatarData(d.pagoEm), "data", "Pago em"));
+    tr.append(td(moeda.format(d.valor), "num", "Valor"));
+    const ac = document.createElement("td"); ac.className = "acoes-linha";
+    if (pEd) {
+      const b = document.createElement("button"); b.type="button"; b.className="btn-editar"; b.textContent="Editar"; b.dataset.editar=d.id; ac.append(b);
+    }
+    if (pRm) {
+      const b = document.createElement("button"); b.type="button"; b.className="btn-remover"; b.textContent="Remover"; b.dataset.remover=d.id; ac.append(b);
+    }
+    const euDono = d.dono.toLowerCase() === atual.usuario.toLowerCase();
+    if ((euDono || pode("admin")) && pEd) {
+      const b = document.createElement("button"); b.type="button"; b.className="btn-compartilhar";
+      b.textContent="Compartilhar"; b.dataset.compartilhar=d.id;
+      if (d.compartilhadoCom?.length) {
+        const bg = document.createElement("span"); bg.className="badge-comp"; bg.textContent=`+${d.compartilhadoCom.length}`; b.append(bg);
       }
-
-      tr.append(
-        celula(formatarData(d.data), "data", "Data"),
-        celula(d.dono, "", "Dono"),
-        celula(d.motivo || "—", "", "Motivo"),
-        celula(PAGAMENTOS[d.pagamento] || "—", "", "Pagamento"),
-        celula(d.notas, "notas", "Anotações")
-      );
-      if (pagas) tr.append(celula(formatarData(d.pagoEm), "data", "Pago em"));
-      tr.append(celula(moeda.format(d.valor), "num", "Valor"));
-
-      const acao = document.createElement("td"); acao.className = "acoes-linha";
-      if (podeEditar) {
-        const btn = document.createElement("button"); btn.type = "button";
-        btn.className = "btn-editar"; btn.textContent = "Editar"; btn.dataset.editar = d.id;
-        acao.append(btn);
-      }
-      if (podeRemover) {
-        const btn = document.createElement("button"); btn.type = "button";
-        btn.className = "btn-remover"; btn.textContent = "Remover"; btn.dataset.remover = d.id;
-        acao.append(btn);
-      }
-      // Botão compartilhar (só para o dono da despesa ou admin)
-      const euSouDono = d.dono.toLowerCase() === atual.usuario.toLowerCase();
-      if ((euSouDono || pode("admin")) && pode("editar")) {
-        const btn = document.createElement("button"); btn.type = "button";
-        btn.className = "btn-compartilhar"; btn.textContent = "Compartilhar";
-        btn.dataset.compartilhar = d.id;
-        // Badge se já compartilhado
-        if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.length > 0) {
-          const badge = document.createElement("span"); badge.className = "badge-comp";
-          badge.textContent = `+${d.compartilhadoCom.length}`;
-          btn.append(badge);
-        }
-        acao.append(btn);
-      }
-      tr.append(acao);
-      return tr;
-    })
-  );
-
-  const vazio = $("vazio");
-  if (lista.length === 0) {
-    vazio.hidden = false;
-    vazio.textContent = totalBase > 0
-      ? "Nenhuma despesa corresponde aos filtros."
-      : pagas ? "Nenhuma despesa paga ainda." : "Nenhuma despesa em aberto.";
-  } else { vazio.hidden = true; }
+      ac.append(b);
+    }
+    tr.append(ac); return tr;
+  }));
+  const vz = $("vazio"); if (!vz) return;
+  vz.hidden = lista.length > 0;
+  if (lista.length === 0) vz.textContent = pagas ? "Nenhuma despesa paga ainda." : "Nenhuma despesa em aberto.";
 }
-
+function atualizarFiltrosDono(base) {
+  const todos  = [...new Set([...donosCadastrados, ...base.map(d=>d.dono)])].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+  const sel    = $("f-dono"); if (!sel) return;
+  const antes  = sel.value;
+  sel.replaceChildren(new Option("Todos",""));
+  todos.forEach(n => sel.append(new Option(n,n)));
+  sel.value = todos.includes(antes) ? antes : "";
+}
 function renderizar() {
   if (!atual) return;
   const base  = despesasVisiveis();
-  atualizarListaDeDonos(base);
+  atualizarFiltrosDono(base);
   const lista = despesasFiltradas(base);
   ultimaLista = lista;
-  const idsVisiveis = new Set(lista.map((d) => d.id));
-  [...selecionadas].forEach((id) => { if (!idsVisiveis.has(id)) selecionadas.delete(id); });
+  const ids   = new Set(lista.map(d=>d.id));
+  [...selecionadas].forEach(id => { if (!ids.has(id)) selecionadas.delete(id); });
   renderizarResumo(lista, base.length);
-  renderizarTabela(lista, base.length);
+  renderizarTabela(lista);
   atualizarBarraSelecao();
 }
 
-/* ==========================================================================
-   Donos cadastrados
-   ========================================================================== */
-
-async function salvarDonosCadastrados() {
-  config.donos = donosCadastrados;
-  if (MODO_SHEETS()) {
-    const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
-    const res = await sheetsPOST({ acao: "config-salvar", uid, config });
-    config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
-    donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : donosCadastrados;
+// ==========================================================================
+// MODAL DE COMPARTILHAMENTO
+// ==========================================================================
+function abrirModalCompartilhar(d) {
+  _modalDespesaId    = d.id;
+  _modalSelecionados = new Set(d.compartilhadoCom || []);
+  const lista  = $("modal-lista-usuarios"); if (!lista) return;
+  const outros = usuarios.filter(u => u.usuario.toLowerCase() !== d.dono.toLowerCase() && u.id !== atual.id);
+  if (!outros.length) {
+    lista.innerHTML = "<li style='padding:12px;color:var(--suave)'>Não há outros usuários cadastrados.</li>";
   } else {
-    gravar(CHAVE_CONFIG, config);
-  }
-  prepararFormulario();
-  renderizarListaDonos();
-}
-
-function renderizarListaDonos() {
-  const lista = $("lista-donos-config");
-  if (!lista) return;
-  if (donosCadastrados.length === 0) {
-    lista.replaceChildren();
-    const aviso = document.createElement("p");
-    aviso.className = "dica";
-    aviso.textContent = "Nenhum dono cadastrado ainda.";
-    lista.append(aviso);
-    return;
-  }
-  lista.replaceChildren(
-    ...donosCadastrados.map((nome) => {
-      const li  = document.createElement("li");
-      li.className = "dono-config-item";
-      const span = document.createElement("span");
-      span.textContent = nome;
-      const btn  = document.createElement("button");
-      btn.type = "button";
-      btn.className = "btn-remover-dono";
-      btn.title = `Remover ${nome}`;
-      btn.textContent = "✕";
-      btn.addEventListener("click", async () => {
-        if (!confirm(`Remover "${nome}" da lista de donos?`)) return;
-        mostrarOverlay(true, "Removendo dono…");
-        try {
-          donosCadastrados = donosCadastrados.filter((d) => d !== nome);
-          await salvarDonosCadastrados();
-        } catch (err) {
-          alert(err.message || "Erro ao remover dono.");
-        } finally {
-          mostrarOverlay(false);
-        }
+    lista.replaceChildren(...outros.map(u => {
+      const li = document.createElement("li"); li.classList.toggle("selecionado", _modalSelecionados.has(u.id));
+      const cb = document.createElement("input"); cb.type="checkbox"; cb.checked=_modalSelecionados.has(u.id);
+      const nm = document.createElement("span"); nm.textContent = u.usuario;
+      li.append(cb, nm);
+      li.addEventListener("click", () => {
+        if (_modalSelecionados.has(u.id)) _modalSelecionados.delete(u.id);
+        else _modalSelecionados.add(u.id);
+        cb.checked = _modalSelecionados.has(u.id);
+        li.classList.toggle("selecionado", cb.checked);
       });
-      li.append(span, btn);
       return li;
-    })
-  );
+    }));
+  }
+  $("modal-compartilhar").hidden = false;
 }
-
-$("form-dono").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const nome = $("novo-dono").value.trim();
-  const erro = $("dono-erro");
-  erro.textContent = "";
-  if (!nome) return;
-  if (donosCadastrados.some((d) => d.toLowerCase() === nome.toLowerCase())) {
-    erro.textContent = "Já existe um dono com esse nome.";
-    return;
-  }
-  mostrarOverlay(true, "Salvando dono…");
+function fecharModal() {
+  const m = $("modal-compartilhar"); if (m) m.hidden = true;
+  _modalDespesaId = null; _modalSelecionados = new Set();
+}
+on("modal-cancelar",    "click", fecharModal);
+on("modal-compartilhar","click", e => { if (e.target === $("modal-compartilhar")) fecharModal(); });
+on("modal-salvar", "click", async () => {
+  if (!_modalDespesaId) return;
+  overlay(true, "Compartilhando…");
   try {
-    donosCadastrados = [...donosCadastrados, nome].sort((a, b) => a.localeCompare(b, "pt-BR"));
-    await salvarDonosCadastrados();
-    $("novo-dono").value = "";
-    $("novo-dono").focus();
-  } catch (err) {
-    donosCadastrados = donosCadastrados.filter((d) => d !== nome);
-    erro.textContent = "Erro ao salvar: " + (err.message || "Tente novamente.");
-  } finally {
-    mostrarOverlay(false);
-  }
+    await apiPOST({ acao: "despesa-compartilhar", id: _modalDespesaId, compartilhadoCom: [..._modalSelecionados] });
+    await carregarDados(); fecharModal(); renderizar();
+  } catch (err) { alert(err.message||"Erro ao compartilhar."); }
+  finally { overlay(false); }
 });
 
-/* ==========================================================================
-   Configurações
-   ========================================================================== */
-
+// ==========================================================================
+// CONFIGURAÇÕES
+// ==========================================================================
 function renderizarConfig() {
-  const caixa = $("lista-obrigatorios");
-  caixa.replaceChildren(
-    ...Object.entries(CAMPOS).map(([campo, rotulo]) => {
-      const label = document.createElement("label");
-      const cb    = document.createElement("input"); cb.type = "checkbox";
-      cb.checked  = !!config[campo];
-      if (campo === "valor") cb.disabled = true;
-      cb.addEventListener("change", async () => {
-        config[campo] = cb.checked;
-        try {
-          if (MODO_SHEETS()) {
-            const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
-            const res = await sheetsPOST({ acao: "config-salvar", uid, config });
-            config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
-          } else {
-            gravar(CHAVE_CONFIG, config);
-          }
-        } catch {
-          cb.checked = !cb.checked; config[campo] = cb.checked;
-        }
-        prepararFormulario();
-      });
-      label.append(cb, document.createTextNode(rotulo + (campo === "valor" ? " (sempre obrigatório)" : "")));
-      return label;
-    })
-  );
+  // Campos obrigatórios
+  const caixa = $("lista-obrigatorios"); if (!caixa) return;
+  caixa.replaceChildren(...Object.entries(CAMPOS).map(([campo, rotulo]) => {
+    const lbl = document.createElement("label");
+    const cb  = document.createElement("input"); cb.type="checkbox"; cb.checked=!!config[campo];
+    if (campo==="valor") cb.disabled=true;
+    cb.addEventListener("change", async () => {
+      config[campo] = cb.checked;
+      try {
+        const uid = localStorage.getItem(CHAVE_UID)||"";
+        const res = await apiPOST({ acao:"config-salvar", uid, config });
+        config = { ...OBRIG_PADRAO, ...res.config, valor:true };
+        donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : donosCadastrados;
+      } catch { cb.checked = !cb.checked; config[campo] = cb.checked; }
+      prepararFormulario();
+    });
+    lbl.append(cb, document.createTextNode(rotulo+(campo==="valor"?" (sempre obrigatório)":"")));
+    return lbl;
+  }));
 
-  // Renderiza lista de donos cadastrados
+  // Donos cadastrados
   renderizarListaDonos();
 
-  $("corpo-usuarios").replaceChildren(
-    ...usuarios.map((u) => {
-      const tr = document.createElement("tr");
-      const eu = u.id === atual.id;
-
-      const nomeTd = document.createElement("td"); nomeTd.dataset.label = "Usuário";
-      nomeTd.textContent = u.usuario;
-      if (eu) {
-        const marca = document.createElement("span"); marca.className = "voce";
-        marca.textContent = " (você)"; nomeTd.append(marca);
-      }
-      tr.append(nomeTd);
-
-      PERMISSOES.forEach(([chave, label]) => {
-        const td = document.createElement("td"); td.className = "centro"; td.dataset.label = label;
-        const cb = document.createElement("input"); cb.type = "checkbox";
-        cb.checked = !!u.perm[chave]; cb.disabled = eu;
-        cb.setAttribute("aria-label", `${label} para ${u.usuario}`);
-        cb.addEventListener("change", async () => {
-          u.perm[chave] = cb.checked;
-          mostrarOverlay(true, "Salvando permissão…");
-          try {
-            if (MODO_SHEETS()) await sheetsPOST({ acao: "usuario-editar", id: u.id, perm: u.perm });
-            else gravar(CHAVE_USUARIOS, usuarios);
-          } catch {
-            cb.checked = !cb.checked; u.perm[chave] = cb.checked;
-          } finally {
-            mostrarOverlay(false);
-          }
-        });
-        td.append(cb); tr.append(td);
+  // Tabela de usuários
+  const tbody = $("corpo-usuarios"); if (!tbody) return;
+  tbody.replaceChildren(...usuarios.map(u => {
+    const tr = document.createElement("tr");
+    const eu = u.id === atual.id;
+    // Nome
+    const ntd = document.createElement("td"); ntd.dataset.label="Usuário"; ntd.textContent=u.usuario;
+    if (eu) { const sp=document.createElement("span"); sp.className="voce"; sp.textContent=" (você)"; ntd.append(sp); }
+    tr.append(ntd);
+    // Permissões booleanas
+    PERMISSOES.forEach(([chave, label]) => {
+      const ctd = document.createElement("td"); ctd.className="centro"; ctd.dataset.label=label;
+      const cb  = document.createElement("input"); cb.type="checkbox"; cb.checked=!!u.perm[chave]; cb.disabled=eu;
+      cb.setAttribute("aria-label",`${label} para ${u.usuario}`);
+      cb.addEventListener("change", async () => {
+        u.perm[chave] = cb.checked;
+        overlay(true,"Salvando permissão…");
+        try { await apiPOST({ acao:"usuario-editar", id:u.id, perm:u.perm }); }
+        catch { cb.checked=!cb.checked; u.perm[chave]=cb.checked; }
+        finally { overlay(false); }
       });
-
-      // Coluna "Ver usuários" — seleção múltipla de usuários cujas despesas este usuário pode ver
-      const tdVer = document.createElement("td"); tdVer.dataset.label = "Ver usuários";
-      if (eu || u.perm.admin || u.perm.ver) {
-        // Admin ou "ver todos" já inclui todos — não precisa de seleção individual
-        const aviso = document.createElement("span"); aviso.className = "dica"; aviso.style.fontSize = ".8rem";
-        aviso.textContent = u.perm.admin || u.perm.ver ? "Todos" : "—";
-        tdVer.append(aviso);
-      } else {
-        const verAtual = Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [];
-        const outros   = usuarios.filter((x) => x.id !== u.id);
-        const wrap     = document.createElement("div"); wrap.style.display = "flex"; wrap.style.flexWrap = "wrap"; wrap.style.gap = "4px";
-        outros.forEach((outro) => {
-          const pill = document.createElement("label"); pill.style.cursor = "pointer";
-          const cbU  = document.createElement("input"); cbU.type = "checkbox";
-          cbU.checked = verAtual.includes(outro.id);
-          cbU.style.marginRight = "4px";
-          cbU.addEventListener("change", async () => {
-            if (!Array.isArray(u.perm.verUsuarios)) u.perm.verUsuarios = [];
-            if (cbU.checked) { if (!u.perm.verUsuarios.includes(outro.id)) u.perm.verUsuarios.push(outro.id); }
-            else { u.perm.verUsuarios = u.perm.verUsuarios.filter((id) => id !== outro.id); }
-            mostrarOverlay(true, "Salvando permissão…");
-            try {
-              if (MODO_SHEETS()) await sheetsPOST({ acao: "usuario-editar", id: u.id, perm: u.perm });
-              else gravar(CHAVE_USUARIOS, usuarios);
-            } catch {
-              cbU.checked = !cbU.checked;
-              if (cbU.checked) u.perm.verUsuarios.push(outro.id);
-              else u.perm.verUsuarios = u.perm.verUsuarios.filter((id) => id !== outro.id);
-            } finally {
-              mostrarOverlay(false);
-            }
-          });
-          pill.append(cbU, document.createTextNode(outro.usuario));
-          wrap.append(pill);
+      ctd.append(cb); tr.append(ctd);
+    });
+    // Coluna "Ver usuários"
+    const vtd = document.createElement("td"); vtd.dataset.label="Ver usuários";
+    if (!eu && !u.perm.admin && !u.perm.ver) {
+      const verAtual = Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [];
+      const outros   = usuarios.filter(x => x.id !== u.id);
+      const wrap     = document.createElement("div"); wrap.style.cssText="display:flex;flex-wrap:wrap;gap:4px";
+      outros.forEach(outro => {
+        const lbl = document.createElement("label"); lbl.style.cursor="pointer";
+        const cb  = document.createElement("input"); cb.type="checkbox"; cb.checked=verAtual.includes(outro.id); cb.style.marginRight="4px";
+        cb.addEventListener("change", async () => {
+          if (!Array.isArray(u.perm.verUsuarios)) u.perm.verUsuarios=[];
+          if (cb.checked) { if (!u.perm.verUsuarios.includes(outro.id)) u.perm.verUsuarios.push(outro.id); }
+          else u.perm.verUsuarios = u.perm.verUsuarios.filter(id=>id!==outro.id);
+          overlay(true,"Salvando permissão…");
+          try { await apiPOST({ acao:"usuario-editar", id:u.id, perm:u.perm }); }
+          catch { cb.checked=!cb.checked; }
+          finally { overlay(false); }
         });
-        tdVer.append(outros.length ? wrap : Object.assign(document.createElement("span"), { textContent: "—", className: "dica" }));
-      }
-      tr.append(tdVer);
+        lbl.append(cb, document.createTextNode(outro.usuario)); wrap.append(lbl);
+      });
+      vtd.append(outros.length ? wrap : Object.assign(document.createElement("span"),{textContent:"—",className:"dica"}));
+    } else {
+      const sp = document.createElement("span"); sp.className="dica"; sp.style.fontSize=".8rem";
+      sp.textContent = u.perm.admin||u.perm.ver ? "Todos" : "—"; vtd.append(sp);
+    }
+    tr.append(vtd);
+    // Ação excluir
+    const atd = document.createElement("td");
+    if (!eu) {
+      const btn = document.createElement("button"); btn.type="button"; btn.className="btn-remover"; btn.textContent="Excluir";
+      btn.addEventListener("click", async () => {
+        if (!confirm(`Excluir o usuário "${u.usuario}"?`)) return;
+        overlay(true,"Excluindo usuário…");
+        try {
+          await apiPOST({ acao:"usuario-remover", id:u.id });
+          const res = await apiGET({ acao:"dados", uid:atual.id });
+          if (res.usuarios) usuarios=res.usuarios;
+          renderizarConfig();
+        } catch (err) { alert(err.message||"Erro ao excluir."); }
+        finally { overlay(false); }
+      });
+      atd.append(btn);
+    }
+    tr.append(atd); return tr;
+  }));
 
-      const acao = document.createElement("td");
-      if (!eu) {
-        const btn = document.createElement("button"); btn.type = "button";
-        btn.className = "btn-remover"; btn.textContent = "Excluir";
-        btn.addEventListener("click", async () => {
-          if (!confirm(`Excluir o usuário "${u.usuario}"?`)) return;
-          mostrarOverlay(true, "Excluindo usuário…");
-          try {
-            if (MODO_SHEETS()) {
-              await sheetsPOST({ acao: "usuario-remover", id: u.id });
-              const res = await sheetsGET({ acao: "dados", uid: atual.id });
-              if (res.usuarios) usuarios = res.usuarios;
-            } else {
-              usuarios = usuarios.filter((x) => x.id !== u.id);
-              gravar(CHAVE_USUARIOS, usuarios);
-            }
-            renderizarConfig();
-          } catch (err) {
-            alert(err.message || "Erro ao excluir.");
-          } finally {
-            mostrarOverlay(false);
-          }
-        });
-        acao.append(btn);
-      }
-      tr.append(acao);
-      return tr;
-    })
-  );
-
-  // Exibe ou oculta a seção de alterar URL
-  $("secao-alterar-url").hidden = false;
-  $("url-configurada").textContent = SHEETS_URL
-    ? "✅ Conectado ao Google Sheets"
-    : "⚠️ Não conectado (usando armazenamento local)";
+  // Status URL
+  const su = $("secao-alterar-url"); if (su) su.hidden=false;
+  const uc = $("url-configurada"); if (uc) uc.textContent="✅ Conectado ao Google Sheets";
 }
 
-$("form-usuario").addEventListener("submit", async (e) => {
+// Donos
+async function salvarDonos() {
+  config.donos = donosCadastrados;
+  const uid = localStorage.getItem(CHAVE_UID)||"";
+  const res = await apiPOST({ acao:"config-salvar", uid, config });
+  config = { ...OBRIG_PADRAO, ...res.config, valor:true };
+  donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : donosCadastrados;
+  prepararFormulario(); renderizarListaDonos();
+}
+function renderizarListaDonos() {
+  const lst = $("lista-donos-config"); if (!lst) return;
+  if (!donosCadastrados.length) {
+    lst.replaceChildren(Object.assign(document.createElement("p"),{className:"dica",textContent:"Nenhum dono cadastrado ainda."}));
+    return;
+  }
+  lst.replaceChildren(...donosCadastrados.map(nome => {
+    const li = document.createElement("li"); li.className="dono-config-item";
+    const sp = document.createElement("span"); sp.textContent=nome;
+    const bt = document.createElement("button"); bt.type="button"; bt.className="btn-remover-dono"; bt.title=`Remover ${nome}`; bt.textContent="✕";
+    bt.addEventListener("click", async () => {
+      if (!confirm(`Remover "${nome}" da lista?`)) return;
+      overlay(true,"Removendo dono…");
+      try { donosCadastrados=donosCadastrados.filter(d=>d!==nome); await salvarDonos(); }
+      catch (err) { alert(err.message||"Erro ao remover dono."); }
+      finally { overlay(false); }
+    });
+    li.append(sp,bt); return li;
+  }));
+}
+on("form-dono","submit", async e => {
+  e.preventDefault();
+  const nome = $("novo-dono")?.value.trim(); if (!nome) return;
+  const err  = $("dono-erro"); if (err) err.textContent="";
+  if (donosCadastrados.some(d=>d.toLowerCase()===nome.toLowerCase())) {
+    if (err) err.textContent="Já existe um dono com esse nome."; return;
+  }
+  overlay(true,"Salvando dono…");
+  try {
+    donosCadastrados=[...donosCadastrados,nome].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+    await salvarDonos();
+    if ($("novo-dono")) $("novo-dono").value="";
+  } catch (er) {
+    donosCadastrados=donosCadastrados.filter(d=>d!==nome);
+    if (err) err.textContent="Erro ao salvar: "+(er.message||"Tente novamente.");
+  } finally { overlay(false); }
+});
+
+// Novo usuário
+on("form-usuario","submit", async e => {
   e.preventDefault();
   if (!pode("admin")) return;
-  const nome  = $("u-nome").value.trim();
-  const senha = $("u-senha").value;
-  const erro  = $("usuario-erro");
-  erro.textContent = "";
-
-  mostrarOverlay(true, "Criando usuário…");
+  const nome = $("u-nome")?.value.trim();
+  const senha = $("u-senha")?.value;
+  const err  = $("usuario-erro"); if (err) err.textContent="";
+  overlay(true,"Criando usuário…");
   try {
-    if (MODO_SHEETS()) {
-      await sheetsPOST({
-        acao: "usuario-criar", usuario: nome, senha,
-        perm: {
-          ver:       $("u-ver").checked,
-          despesas:  $("u-despesas").checked,
-          pagas:     $("u-pagas").checked,
-          adicionar: $("u-adicionar").checked,
-          editar:    $("u-editar").checked,
-          remover:   $("u-remover").checked,
-          admin:     $("u-admin").checked,
-        },
-      });
-      const res = await sheetsGET({ acao: "dados", uid: atual.id });
-      if (res.usuarios) usuarios = res.usuarios;
-    } else {
-      if (usuarios.some((u) => u.usuario.toLowerCase() === nome.toLowerCase())) {
-        erro.textContent = "Já existe um usuário com esse nome."; return;
-      }
-      usuarios.push({
-        id: novoId(), usuario: nome, hash: await hashSenha(senha),
-        perm: {
-          ver:       $("u-ver").checked,
-          despesas:  $("u-despesas").checked,
-          pagas:     $("u-pagas").checked,
-          adicionar: $("u-adicionar").checked,
-          editar:    $("u-editar").checked,
-          remover:   $("u-remover").checked,
-          admin:     $("u-admin").checked,
-        },
-      });
-      gravar(CHAVE_USUARIOS, usuarios);
-    }
-    e.target.reset(); $("u-adicionar").checked = true;
+    await apiPOST({ acao:"usuario-criar", usuario:nome, senha, perm:{
+      ver:       $("u-ver")?.checked,
+      despesas:  $("u-despesas")?.checked,
+      pagas:     $("u-pagas")?.checked,
+      adicionar: $("u-adicionar")?.checked,
+      editar:    $("u-editar")?.checked,
+      remover:   $("u-remover")?.checked,
+      admin:     $("u-admin")?.checked,
+    }});
+    const res = await apiGET({ acao:"dados", uid:atual.id });
+    if (res.usuarios) usuarios=res.usuarios;
+    e.target.reset();
+    const ui = $("u-adicionar"); if (ui) ui.checked=true;
     renderizarConfig();
-  } catch (err) {
-    erro.textContent = err.message || "Erro ao criar usuário.";
-  } finally {
-    mostrarOverlay(false);
-  }
+  } catch (er) { if (err) err.textContent=er.message||"Erro ao criar usuário."; }
+  finally { overlay(false); }
 });
 
-/* ==========================================================================
-   Backup
-   ========================================================================== */
+// Alterar URL nas configurações
+on("btn-alterar-url","click", () => {
+  $("tela-url").hidden=false;
+  $("tela-app").hidden=true;
+});
 
-async function exportarBackup() {
+// ==========================================================================
+// BACKUP
+// ==========================================================================
+on("btn-exportar","click", async () => {
   if (!pode("admin")) return;
-  let dados;
-  mostrarOverlay(true, "Exportando backup…");
-  if (MODO_SHEETS()) {
-    try { dados = await sheetsGET({ acao: "backup" }); }
-    catch (err) { mostrarOverlay(false); alert(err.message || "Erro ao exportar."); return; }
-  } else {
-    dados = { versao: 1, exportadoEm: new Date().toISOString(), usuarios, despesas, config };
-  }
-  mostrarOverlay(false);
-  const blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
-  const url  = URL.createObjectURL(blob);
-  const a    = document.createElement("a");
-  a.href = url; a.download = `backup-despesas-${hojeISO()}.json`;
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function backupValido(o) {
-  return !!o && Array.isArray(o.usuarios) && o.usuarios.length > 0 &&
-    o.usuarios.every((u) => u && typeof u.usuario === "string" && typeof u.hash === "string") &&
-    o.usuarios.some((u) => u.perm && u.perm.admin) &&
-    Array.isArray(o.despesas);
-}
-
-$("btn-exportar").addEventListener("click", exportarBackup);
-
-function escolherBackup() { $("arquivo-backup").value = ""; $("arquivo-backup").click(); }
-$("btn-importar").addEventListener("click", escolherBackup);
-$("btn-importar-login").addEventListener("click", escolherBackup);
-
-$("arquivo-backup").addEventListener("change", async (e) => {
-  const arquivo = e.target.files[0]; if (!arquivo) return;
-  if (atual ? !pode("admin") : usuarios.length > 0) return;
-  let dados;
-  try { dados = JSON.parse(await arquivo.text()); } catch { dados = null; }
-  if (!backupValido(dados)) { alert("Arquivo de backup inválido."); return; }
-  if (!confirm("Importar substitui todos os dados atuais. Continuar?")) return;
-
+  overlay(true,"Exportando backup…");
   try {
-    mostrarOverlay(true, "Importando backup…");
-    if (MODO_SHEETS()) {
-      await sheetsPOST({ acao: "importar", ...dados });
-    } else {
-      usuarios = dados.usuarios; despesas = dados.despesas;
-      config   = { ...OBRIGATORIOS_PADRAO, ...(dados.config || {}), valor: true };
-      gravar(CHAVE_USUARIOS, usuarios); gravar(CHAVE_DESPESAS, despesas); gravar(CHAVE_CONFIG, config);
-    }
-    mostrarOverlay(false);
-    localStorage.removeItem(CHAVE_SESSAO_UID);
+    const dados = await apiGET({ acao:"backup" });
+    const blob  = new Blob([JSON.stringify({...dados, versao:1, exportadoEm:new Date().toISOString()},null,2)],{type:"application/json"});
+    const a     = document.createElement("a"); a.href=URL.createObjectURL(blob);
+    a.download=`backup-${hojeISO()}.json`; document.body.append(a); a.click(); a.remove();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  } catch (err) { alert(err.message||"Erro ao exportar."); }
+  finally { overlay(false); }
+});
+function escolherBackup() { const f=$("arquivo-backup"); if(f){f.value="";f.click();} }
+on("btn-importar","click", escolherBackup);
+on("btn-importar-login","click", escolherBackup);
+on("arquivo-backup","change", async e => {
+  const arq = e.target.files?.[0]; if (!arq) return;
+  let dados; try { dados=JSON.parse(await arq.text()); } catch { dados=null; }
+  if (!dados?.usuarios?.length || !Array.isArray(dados.despesas)) { alert("Arquivo de backup inválido."); return; }
+  if (!confirm("Importar substitui todos os dados atuais. Continuar?")) return;
+  overlay(true,"Importando backup…");
+  try {
+    await apiPOST({ acao:"importar", ...dados });
+    localStorage.removeItem(CHAVE_UID);
+    overlay(false);
     mostrarLogin(false);
-    $("login-dica").textContent = "Backup importado. Faça login para continuar.";
-  } catch (err) {
-    mostrarOverlay(false);
-    alert(err.message || "Erro ao importar.");
-  }
+    $("login-dica").textContent="Backup importado. Faça login para continuar.";
+  } catch (err) { overlay(false); alert(err.message||"Erro ao importar."); }
 });
 
-/* ==========================================================================
-   Inicialização
-   ========================================================================== */
-
-async function iniciarApp(temUsuarios) {
-  mostrarLogin(!temUsuarios);
-}
-
+// ==========================================================================
+// INICIALIZAÇÃO
+// ==========================================================================
 (async function iniciar() {
-  const msgEl  = $("msg-carregando");
-  const btnEl  = $("btn-tentar-novamente");
-
   $("tela-carregando").hidden = false;
   $("tela-login").hidden      = true;
   $("tela-url").hidden        = true;
   $("tela-app").hidden        = true;
-  if (btnEl)  btnEl.hidden = true;
-  if (msgEl)  msgEl.textContent = "Conectando ao Google Sheets…";
+  const msgEl = $("msg-carregando");
+  const btnEl = $("btn-tentar-novamente");
+  if (btnEl) btnEl.hidden = true;
+  if (msgEl) msgEl.textContent = "Conectando ao Google Sheets…";
 
   try {
-    const status = await sheetsGET({ acao: "status" });
-    const uid    = localStorage.getItem(CHAVE_SESSAO_UID);
-
+    const status = await apiGET({ acao:"status" });
     planilhaTemUsuarios = !!status.temUsuarios;
     $("tela-carregando").hidden = true;
-
+    const uid = localStorage.getItem(CHAVE_UID);
     if (uid && status.temUsuarios) {
       try {
-        const res = await sheetsGET({ acao: "dados", uid });
-        despesas  = (res.despesas || []).map((d) => ({
-          ...d,
-          data:             normalizarDataISO(d.data),
-          pagoEm:           normalizarDataISO(d.pagoEm),
-          compartilhadoCom: Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [],
+        const res = await apiGET({ acao:"dados", uid });
+        despesas = (res.despesas||[]).map(d=>({
+          ...d, data:normalizarData(d.data), pagoEm:normalizarData(d.pagoEm),
+          compartilhadoCom:Array.isArray(d.compartilhadoCom)?d.compartilhadoCom:[],
         }));
-        config    = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
-        donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : [];
-        if (res.usuarios) usuarios = res.usuarios;
+        config = { ...OBRIG_PADRAO, ...(res.config||{}), valor:true };
+        donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : [];
+        if (res.usuarios) usuarios=res.usuarios;
         atual = res.usuario;
-        $("tela-login").hidden = true;
-        $("tela-app").hidden   = false;
-        $("usuario-logado").textContent = atual.usuario;
+        $("tela-login").hidden=true; $("tela-app").hidden=false;
+        $("usuario-logado").textContent=atual.usuario;
         atualizarVisibilidadeAbas();
         trocarAba(primeiraAbaPermitida());
-        prepararFormulario();
-        renderizar();
-        return;
-      } catch {
-        localStorage.removeItem(CHAVE_SESSAO_UID);
-      }
+        prepararFormulario(); renderizar(); return;
+      } catch { localStorage.removeItem(CHAVE_UID); }
     }
     mostrarLogin(!status.temUsuarios);
   } catch (err) {
+    $("tela-carregando").hidden = true;
     planilhaTemUsuarios = false;
-    const abortado = err && err.name === "AbortError";
-    const msg = abortado
-      ? "⏱ Tempo limite. Verifique sua conexão."
-      : "⚠️ Não foi possível conectar ao Google Sheets.";
-    if (msgEl)  msgEl.textContent = msg;
-    if (btnEl)  btnEl.hidden = false;
+    const ab = err?.name === "AbortError";
+    if (msgEl) msgEl.textContent = ab ? "⏱ Tempo limite. Verifique sua conexão." : "⚠️ Não foi possível conectar ao Google Sheets.";
+    if (btnEl) btnEl.hidden = false;
+    $("tela-carregando").hidden = false;
   }
 })();
 
-$("btn-tentar-novamente").addEventListener("click", () => location.reload());
+on("btn-tentar-novamente","click", () => location.reload());
