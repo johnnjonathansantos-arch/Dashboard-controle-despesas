@@ -134,7 +134,7 @@ async function sheetsGET(params) {
   const url = new URL(SHEETS_URL);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const res  = await fetch(url.toString(), { redirect: "follow", signal: controller.signal });
     const json = await res.json();
@@ -147,7 +147,7 @@ async function sheetsGET(params) {
 
 async function sheetsPOST(corpo) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 30000);
+  const timer = setTimeout(() => controller.abort(), 10000);
   try {
     const res  = await fetch(SHEETS_URL, {
       method:   "POST",
@@ -1416,11 +1416,12 @@ async function iniciarApp(temUsuarios) {
 }
 
 (async function iniciar() {
-  // Mostra tela de carregamento enquanto consulta o Apps Script
   $("tela-carregando").hidden = false;
   $("tela-login").hidden      = true;
   $("tela-url").hidden        = true;
   $("tela-app").hidden        = true;
+  $("btn-tentar-novamente").hidden = true;
+  $("msg-carregando").textContent  = "Conectando ao Google Sheets…";
 
   try {
     const status = await sheetsGET({ acao: "status" });
@@ -1457,12 +1458,13 @@ async function iniciarApp(temUsuarios) {
     mostrarLogin(!status.temUsuarios);
   } catch (err) {
     planilhaTemUsuarios = false;
-    $("tela-carregando").hidden = true;
-    mostrarLogin(usuarios.length === 0);
-    // Mostra mensagem de erro de conexão na tela de login
+    // Mostra mensagem de erro na própria tela de carregamento com botão de retry
     const abortado = err && err.name === "AbortError";
-    $("login-dica").textContent = abortado
-      ? "⚠️ Tempo limite ao conectar ao Google Sheets. Verifique sua conexão e tente novamente."
-      : "⚠️ Não foi possível conectar ao Google Sheets. Verifique sua conexão.";
+    $("msg-carregando").textContent = abortado
+      ? "⏱ Tempo limite. Verifique sua conexão."
+      : "⚠️ Não foi possível conectar ao Google Sheets.";
+    $("btn-tentar-novamente").hidden = false;
   }
 })();
+
+$("btn-tentar-novamente").addEventListener("click", () => location.reload());

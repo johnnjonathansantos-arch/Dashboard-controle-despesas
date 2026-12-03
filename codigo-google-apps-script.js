@@ -15,6 +15,17 @@ function abaOuCriar(nome, cabecalho) {
   if (!aba) {
     aba = ss.insertSheet(nome);
     if (cabecalho) aba.appendRow(cabecalho);
+    return aba;
+  }
+  // Aba já existe: adiciona colunas novas que ainda não existem no cabeçalho
+  if (cabecalho && aba.getLastRow() > 0) {
+    const cabAtual = aba.getRange(1, 1, 1, aba.getLastColumn()).getValues()[0].map(String);
+    cabecalho.forEach((col) => {
+      if (!cabAtual.includes(col)) {
+        const novaCol = aba.getLastColumn() + 1;
+        aba.getRange(1, novaCol).setValue(col);
+      }
+    });
   }
   return aba;
 }
@@ -126,7 +137,9 @@ function lerUsuarios() {
       remover:     l.perm_remover   === true || l.perm_remover   === "true",
       admin:       l.perm_admin     === true || l.perm_admin     === "true",
       verUsuarios: (function() {
-        try { return JSON.parse(String(l.perm_verUsuarios || "[]")); } catch { return []; }
+        var v = l.perm_verUsuarios;
+        if (!v || v === "" || v === "undefined") return [];
+        try { var r = JSON.parse(String(v)); return Array.isArray(r) ? r : []; } catch { return []; }
       })(),
     },
   }));
@@ -226,7 +239,9 @@ function lerDespesas() {
     pago:             l.pago === true || l.pago === "true",
     pagoEm:           paraDataISO(l.pagoEm),
     compartilhadoCom: (function() {
-      try { return JSON.parse(String(l.compartilhadoCom || "[]")); } catch { return []; }
+      var v = l.compartilhadoCom;
+      if (!v || v === "" || v === "undefined") return [];
+      try { var r = JSON.parse(String(v)); return Array.isArray(r) ? r : []; } catch { return []; }
     })(),
   }));
 }
@@ -399,7 +414,8 @@ function lerConfig() {
   const cfg    = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false, donos: [] };
   linhas.forEach((l) => {
     if (l.chave === "donos") {
-      try { cfg.donos = JSON.parse(String(l.valor || "[]")); } catch { cfg.donos = []; }
+      var v = l.valor;
+      try { cfg.donos = (v && v !== "" && v !== "undefined") ? JSON.parse(String(v)) : []; } catch { cfg.donos = []; }
       return;
     }
     if (l.chave in cfg && typeof cfg[l.chave] === "boolean") {
