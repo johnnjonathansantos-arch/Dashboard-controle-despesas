@@ -451,17 +451,32 @@ on("btn-pagas",     "click", () => marcarPagas(true));
 on("btn-nao-pagas", "click", () => marcarPagas(false));
 
 on("btn-apagar-selecionadas", "click", async () => {
-  if (!pode("remover") || selecionadas.size === 0) return;
+  if (selecionadas.size === 0) return;
   const n = selecionadas.size;
-  if (!confirm(`Apagar ${n} despesa${n===1?"":"s"} selecionada${n===1?"":"s"}? Esta ação não pode ser desfeita.`)) return;
+  if (!confirm(`Apagar ${n} despesa${n===1?"":"s"} selecionada${n===1?"":"s"}?\n\nEsta ação não pode ser desfeita.`)) return;
+
+  const ids = [...selecionadas];
   overlay(true, `Apagando ${n} despesa${n===1?"":"s"}…`);
+  let removidas = 0;
+  let erros = 0;
   try {
-    await apiPOST({ acao:"despesa-remover-varios", ids:[...selecionadas] });
+    // Remove uma por uma — compatível com qualquer versão do Apps Script
+    for (let i = 0; i < ids.length; i++) {
+      overlay(true, `Apagando ${i+1} de ${ids.length}…`);
+      try {
+        await apiPOST({ acao: "despesa-remover", id: ids[i] });
+        removidas++;
+      } catch { erros++; }
+    }
     selecionadas.clear();
     await carregarDados();
     renderizar();
-  } catch (err) { alert(err.message||"Erro ao apagar despesas."); }
-  finally { overlay(false); }
+    if (erros > 0) alert(`${removidas} despesa(s) apagada(s). ${erros} não puderam ser removidas.`);
+  } catch (err) {
+    alert("Erro ao apagar despesas: " + (err.message || "Tente novamente."));
+  } finally {
+    overlay(false);
+  }
 });
 
 function atualizarBarraSelecao() {
