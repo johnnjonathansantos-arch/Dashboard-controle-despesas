@@ -263,7 +263,14 @@ function trocarAba(nome) {
     prepararFormulario();
     renderizar();
   }
-  if (nome === "config") renderizarConfig();
+  if (nome === "config") {
+    // Se usuários não foram carregados ainda (admin abrindo config pela primeira vez), recarrega
+    if (pode("admin") && usuarios.length <= 1) {
+      carregarDados().then(() => renderizarConfig()).catch(() => renderizarConfig());
+    } else {
+      renderizarConfig();
+    }
+  }
 }
 function atualizarTextosDaVisao() {
   const p = visao === "pagas";
@@ -665,7 +672,16 @@ function renderizarConfig() {
 
   // Lista de usuários em cards
   const lista = $("lista-usuarios-config"); if (!lista) return;
-  lista.replaceChildren(...usuarios.map(u => {
+
+  // Garante que o usuário atual sempre aparece na lista
+  const listaExibida = usuarios.length > 0 ? usuarios : (atual ? [atual] : []);
+
+  if (!listaExibida.length) {
+    lista.replaceChildren(Object.assign(document.createElement("p"), { className:"dica", textContent:"Nenhum usuário encontrado." }));
+    return;
+  }
+
+  lista.replaceChildren(...listaExibida.map(u => {
     const eu = u.id === atual.id;
     const li = document.createElement("li");
     li.className = "usuario-card" + (eu ? " usuario-card-eu" : "");
