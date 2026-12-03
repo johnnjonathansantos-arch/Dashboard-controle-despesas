@@ -792,3 +792,42 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 @media (max-width: 640px) {
   .usuario-card:not(.usuario-card-eu) .usuario-info::after { display: none; }
 }
+
+/* Botão apagar selecionadas */
+.botao-apagar {
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: var(--raio);
+  padding: 11px 18px;
+  min-height: 44px;
+  display: inline-block;
+  color: #fff;
+  background: var(--vermelho);
+  border: 1.5px solid var(--vermelho);
+  transition: opacity .15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.botao-apagar:hover  { opacity: .85; }
+.botao-apagar:active { opacity: .7; }
+.botao-apagar:disabled { opacity: .35; cursor: not-allowed; }
+.botao-apagar.inline { width: auto; margin-top: 0; }
+
+/* Campos de edição no modal de permissões */
+.modal-perm-secao {
+  background: color-mix(in srgb, var(--verde) 6%, transparent);
+  border: 1px solid var(--linha);
+  border-radius: var(--raio);
+  padding: 14px 16px;
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.modal-perm-field-label {
+  font-size: .82rem;
+  font-weight: 600;
+  color: var(--suave);
+  margin: 0;
+}

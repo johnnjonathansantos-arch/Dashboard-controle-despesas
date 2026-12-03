@@ -103,6 +103,7 @@ function doPost(e) {
     if (acao === "despesa-adicionar") return handleDespesaAdicionar(corpo);
     if (acao === "despesa-editar")    return handleDespesaEditar(corpo);
     if (acao === "despesa-remover")   return handleDespesaRemover(corpo);
+    if (acao === "despesa-remover-varios") return handleDespesaRemoverVarios(corpo);
     if (acao === "despesa-pagar")     return handleDespesaPagar(corpo);
     if (acao === "despesa-compartilhar") return handleDespesaCompartilhar(corpo);
 
@@ -327,6 +328,22 @@ function handleDespesaRemover(corpo) {
   return erro("Despesa não encontrada.", 404);
 }
 
+function handleDespesaRemoverVarios(corpo) {
+  const aba   = abaOuCriar(ABA_DESPESAS);
+  const ids   = new Set(Array.isArray(corpo.ids) ? corpo.ids.map(String) : []);
+  if (!ids.size) return resposta({ ok: true, removidas: 0 });
+  const dados = aba.getDataRange().getValues();
+  // Remove de baixo para cima para não deslocar índices
+  let removidas = 0;
+  for (let i = dados.length - 1; i >= 1; i--) {
+    if (ids.has(String(dados[i][0]))) {
+      aba.deleteRow(i + 1);
+      removidas++;
+    }
+  }
+  return resposta({ ok: true, removidas });
+}
+
 function handleDespesaPagar(corpo) {
   const aba   = abaOuCriar(ABA_DESPESAS);
   const dados = aba.getDataRange().getValues();
@@ -389,19 +406,55 @@ function handleUsuarioEditar(corpo) {
   const usuarios = lerUsuarios();
   const u = usuarios.find((x) => x.id === corpo.id);
   if (!u) return erro("Usuário não encontrado.", 404);
-  const perm = corpo.perm || {};
-  u.perm = {
-    ver:         !!perm.ver,
-    despesas:    perm.despesas  === undefined ? true : !!perm.despesas,
-    pagas:       perm.pagas     === undefined ? true : !!perm.pagas,
-    adicionar:   !!perm.adicionar,
-    editar:      !!perm.editar,
-    remover:     !!perm.remover,
-    admin:       !!perm.admin,
-    verUsuarios: Array.isArray(perm.verUsuarios) ? perm.verUsuarios : [],
-  };
-  atualizarUsuario(u);
-  return resposta({ ok: true });
+
+  // Atualiza nome se fornecido
+  if (corpo.novoNome) {
+    const nome = String(corpo.novoNome).trim().slice(0, 40);
+    if (!nome) return erro("Nome de usuário inválido.");
+    if (usuarios.some((x) => x.id !== u.id && x.usuario.toLowerCase() === nome.toLowerCase())) {
+      return erro("Já existe um usuário com esse nome.", 409);
+    }
+    u.usuario = nome;
+  }
+
+  // Atualiza senha se fornecida
+  if (corpo.novaSenha) {
+    if (typeof corpo.novaSenha !== "string" || corpo.novaSenha.length < 4) {
+      return erro("A senha precisa ter ao menos 4 caracteres.");
+    }
+    u.hash = hashSenha(corpo.novaSenha);
+  }
+
+  // Atualiza permissões se fornecidas
+  if (corpo.perm) {
+    const perm = corpo.perm;
+    u.perm = {
+      ver:         !!perm.ver,
+      despesas:    perm.despesas  === undefined ? true : !!perm.despesas,
+      pagas:       perm.pagas     === undefined ? true : !!perm.pagas,
+      adicionar:   !!perm.adicionar,
+      editar:      !!perm.editar,
+      remover:     !!perm.remover,
+      admin:       !!perm.admin,
+      verUsuarios: Array.isArray(perm.verUsuarios) ? perm.verUsuarios : [],
+    };
+  }
+
+  // Recria a linha inteira para atualizar nome, hash e permissões
+  const aba   = abaOuCriar(ABA_USUARIOS);
+  const dados = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === String(u.id)) {
+      aba.getRange(i + 1, 2, 1, 10).setValues([[
+        u.usuario, u.hash,
+        u.perm.ver, u.perm.despesas, u.perm.pagas,
+        u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin,
+        JSON.stringify(Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [])
+      ]]);
+      return resposta({ ok: true });
+    }
+  }
+  return erro("Usuário não encontrado.", 404);
 }
 
 function handleUsuarioRemover(corpo) {

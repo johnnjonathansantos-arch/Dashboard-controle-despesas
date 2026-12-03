@@ -450,6 +450,20 @@ async function marcarPagas(pago) {
 on("btn-pagas",     "click", () => marcarPagas(true));
 on("btn-nao-pagas", "click", () => marcarPagas(false));
 
+on("btn-apagar-selecionadas", "click", async () => {
+  if (!pode("remover") || selecionadas.size === 0) return;
+  const n = selecionadas.size;
+  if (!confirm(`Apagar ${n} despesa${n===1?"":"s"} selecionada${n===1?"":"s"}? Esta ação não pode ser desfeita.`)) return;
+  overlay(true, `Apagando ${n} despesa${n===1?"":"s"}…`);
+  try {
+    await apiPOST({ acao:"despesa-remover-varios", ids:[...selecionadas] });
+    selecionadas.clear();
+    await carregarDados();
+    renderizar();
+  } catch (err) { alert(err.message||"Erro ao apagar despesas."); }
+  finally { overlay(false); }
+});
+
 function atualizarBarraSelecao() {
   const pe = pode("editar");
   const bs = $("barra-selecao"); if (bs) bs.hidden = !pe;
@@ -459,6 +473,7 @@ function atualizarBarraSelecao() {
   if (cs) cs.textContent = n === 0 ? "Nenhuma despesa selecionada" : n === 1 ? "1 despesa selecionada" : `${n} despesas selecionadas`;
   const bp  = $("btn-pagas");     if (bp)  bp.disabled  = n === 0;
   const bnp = $("btn-nao-pagas"); if (bnp) bnp.disabled = n === 0;
+  const bas = $("btn-apagar-selecionadas"); if (bas) bas.disabled = n === 0;
   const st  = $("sel-todas");
   if (st) { st.checked = ultimaLista.length > 0 && n === ultimaLista.length; st.indeterminate = n > 0 && n < ultimaLista.length; st.disabled = ultimaLista.length === 0; }
 }
@@ -760,6 +775,9 @@ let _permUsuario = null; // usuário sendo editado no modal
 function abrirModalPermissoes(u) {
   _permUsuario = JSON.parse(JSON.stringify(u)); // cópia profunda
   const nm = $("modal-perm-nome"); if (nm) nm.textContent = u.usuario;
+  // Limpa campos de nome/senha
+  const nn = $("modal-perm-novo-nome");  if (nn) nn.value = "";
+  const ns = $("modal-perm-nova-senha"); if (ns) ns.value = "";
 
   const lista = $("modal-perm-lista"); if (!lista) return;
   lista.replaceChildren(...PERMISSOES.map(([chave, label]) => {
@@ -817,15 +835,32 @@ on("modal-perm-cancelar", "click", fecharModalPermissoes);
 on("modal-permissoes", "click", e => { if (e.target === $("modal-permissoes")) fecharModalPermissoes(); });
 on("modal-perm-salvar", "click", async () => {
   if (!_permUsuario) return;
-  overlay(true, "Salvando permissões…");
+  const novoNome  = $("modal-perm-novo-nome")?.value.trim() || "";
+  const novaSenha = $("modal-perm-nova-senha")?.value || "";
+
+  if (novoNome && novoNome.length < 2) {
+    alert("O nome de usuário precisa ter ao menos 2 caracteres."); return;
+  }
+  if (novaSenha && novaSenha.length < 4) {
+    alert("A senha precisa ter ao menos 4 caracteres."); return;
+  }
+
+  overlay(true, "Salvando…");
   try {
-    await apiPOST({ acao:"usuario-editar", id:_permUsuario.id, perm:_permUsuario.perm });
+    const corpo = { acao:"usuario-editar", id:_permUsuario.id, perm:_permUsuario.perm };
+    if (novoNome)  corpo.novoNome  = novoNome;
+    if (novaSenha) corpo.novaSenha = novaSenha;
+
+    await apiPOST(corpo);
     // Atualiza no array local
     const idx = usuarios.findIndex(x => x.id === _permUsuario.id);
-    if (idx >= 0) usuarios[idx].perm = _permUsuario.perm;
+    if (idx >= 0) {
+      usuarios[idx].perm = _permUsuario.perm;
+      if (novoNome) usuarios[idx].usuario = novoNome;
+    }
     fecharModalPermissoes();
     renderizarConfig();
-  } catch (err) { alert(err.message||"Erro ao salvar permissões."); }
+  } catch (err) { alert(err.message||"Erro ao salvar."); }
   finally { overlay(false); }
 });
 

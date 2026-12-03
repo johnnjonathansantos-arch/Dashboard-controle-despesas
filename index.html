@@ -181,6 +181,7 @@
             <span id="contagem-selecao" class="contagem" aria-live="polite">Nenhuma despesa selecionada</span>
             <button type="button" id="btn-pagas" class="botao inline" disabled>Pagas</button>
             <button type="button" id="btn-nao-pagas" class="botao inline" disabled hidden>Voltar para não pagas</button>
+            <button type="button" id="btn-apagar-selecionadas" class="botao-apagar inline" disabled>🗑 Apagar</button>
           </div>
 
           <div class="tabela-rolagem">
@@ -285,8 +286,19 @@
   <!-- Modal de permissões do usuário -->
   <div id="modal-permissoes" class="modal-fundo" hidden>
     <div class="modal-caixa modal-perm-caixa" role="dialog" aria-modal="true" aria-labelledby="modal-perm-titulo">
-      <h3 id="modal-perm-titulo">Permissões de <span id="modal-perm-nome"></span></h3>
-      <p class="dica">Marque as permissões que este usuário deve ter.</p>
+      <h3 id="modal-perm-titulo">Editar usuário: <span id="modal-perm-nome"></span></h3>
+
+      <!-- Editar nome e senha -->
+      <div class="modal-perm-secao">
+        <p class="subtitulo-perm">Dados de acesso</p>
+        <label class="modal-perm-field-label" for="modal-perm-novo-nome">Novo nome de login</label>
+        <input id="modal-perm-novo-nome" type="text" placeholder="Deixe em branco para não alterar" maxlength="40" autocomplete="off">
+        <label class="modal-perm-field-label" for="modal-perm-nova-senha">Nova senha</label>
+        <input id="modal-perm-nova-senha" type="password" placeholder="Deixe em branco para não alterar" minlength="4" autocomplete="new-password">
+      </div>
+
+      <p class="subtitulo-perm" style="margin-top:16px">Permissões</p>
+      <p class="dica" style="margin-top:0;margin-bottom:4px">Marque as permissões que este usuário deve ter.</p>
 
       <div id="modal-perm-lista" class="modal-perm-lista"></div>
 
