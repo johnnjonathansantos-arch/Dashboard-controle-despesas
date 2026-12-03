@@ -663,60 +663,52 @@ function renderizarConfig() {
   // Donos cadastrados
   renderizarListaDonos();
 
-  // Tabela de usuários
-  const tbody = $("corpo-usuarios"); if (!tbody) return;
-  tbody.replaceChildren(...usuarios.map(u => {
-    const tr = document.createElement("tr");
+  // Lista de usuários em cards
+  const lista = $("lista-usuarios-config"); if (!lista) return;
+  lista.replaceChildren(...usuarios.map(u => {
     const eu = u.id === atual.id;
-    // Nome
-    const ntd = document.createElement("td"); ntd.dataset.label="Usuário"; ntd.textContent=u.usuario;
-    if (eu) { const sp=document.createElement("span"); sp.className="voce"; sp.textContent=" (você)"; ntd.append(sp); }
-    tr.append(ntd);
-    // Permissões booleanas
-    PERMISSOES.forEach(([chave, label]) => {
-      const ctd = document.createElement("td"); ctd.className="centro"; ctd.dataset.label=label;
-      const cb  = document.createElement("input"); cb.type="checkbox"; cb.checked=!!u.perm[chave]; cb.disabled=eu;
-      cb.setAttribute("aria-label",`${label} para ${u.usuario}`);
-      cb.addEventListener("change", async () => {
-        u.perm[chave] = cb.checked;
-        overlay(true,"Salvando permissão…");
-        try { await apiPOST({ acao:"usuario-editar", id:u.id, perm:u.perm }); }
-        catch { cb.checked=!cb.checked; u.perm[chave]=cb.checked; }
-        finally { overlay(false); }
-      });
-      ctd.append(cb); tr.append(ctd);
-    });
-    // Coluna "Ver usuários"
-    const vtd = document.createElement("td"); vtd.dataset.label="Ver usuários";
-    if (!eu && !u.perm.admin && !u.perm.ver) {
-      const verAtual = Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [];
-      const outros   = usuarios.filter(x => x.id !== u.id);
-      const wrap     = document.createElement("div"); wrap.style.cssText="display:flex;flex-wrap:wrap;gap:4px";
-      outros.forEach(outro => {
-        const lbl = document.createElement("label"); lbl.style.cursor="pointer";
-        const cb  = document.createElement("input"); cb.type="checkbox"; cb.checked=verAtual.includes(outro.id); cb.style.marginRight="4px";
-        cb.addEventListener("change", async () => {
-          if (!Array.isArray(u.perm.verUsuarios)) u.perm.verUsuarios=[];
-          if (cb.checked) { if (!u.perm.verUsuarios.includes(outro.id)) u.perm.verUsuarios.push(outro.id); }
-          else u.perm.verUsuarios = u.perm.verUsuarios.filter(id=>id!==outro.id);
-          overlay(true,"Salvando permissão…");
-          try { await apiPOST({ acao:"usuario-editar", id:u.id, perm:u.perm }); }
-          catch { cb.checked=!cb.checked; }
-          finally { overlay(false); }
-        });
-        lbl.append(cb, document.createTextNode(outro.usuario)); wrap.append(lbl);
-      });
-      vtd.append(outros.length ? wrap : Object.assign(document.createElement("span"),{textContent:"—",className:"dica"}));
-    } else {
-      const sp = document.createElement("span"); sp.className="dica"; sp.style.fontSize=".8rem";
-      sp.textContent = u.perm.admin||u.perm.ver ? "Todos" : "—"; vtd.append(sp);
+    const li = document.createElement("li");
+    li.className = "usuario-card" + (eu ? " usuario-card-eu" : "");
+    li.title = eu ? "Você" : "Clique duplo para editar permissões";
+
+    // Avatar inicial
+    const av = document.createElement("span");
+    av.className = "usuario-avatar";
+    av.textContent = u.usuario.charAt(0).toUpperCase();
+
+    // Info
+    const info = document.createElement("div"); info.className = "usuario-info";
+    const nm   = document.createElement("strong"); nm.textContent = u.usuario;
+    if (eu) { const sp=document.createElement("span"); sp.className="voce"; sp.textContent=" (você)"; nm.append(sp); }
+
+    // Badges de permissões ativas
+    const badges = document.createElement("div"); badges.className = "usuario-badges";
+    const permsAtivas = [];
+    if (u.perm.admin)     permsAtivas.push("Admin");
+    else {
+      if (u.perm.ver)       permsAtivas.push("Ver todos");
+      if (u.perm.despesas)  permsAtivas.push("Despesas");
+      if (u.perm.pagas)     permsAtivas.push("Pagas");
+      if (u.perm.adicionar) permsAtivas.push("Adicionar");
+      if (u.perm.editar)    permsAtivas.push("Editar");
+      if (u.perm.remover)   permsAtivas.push("Remover");
     }
-    tr.append(vtd);
-    // Ação excluir
-    const atd = document.createElement("td");
+    permsAtivas.forEach(p => {
+      const b = document.createElement("span");
+      b.className = "perm-badge" + (p === "Admin" ? " perm-badge-admin" : "");
+      b.textContent = p;
+      badges.append(b);
+    });
+
+    info.append(nm, badges);
+
+    // Ações
+    const acoes = document.createElement("div"); acoes.className = "usuario-acoes";
     if (!eu) {
-      const btn = document.createElement("button"); btn.type="button"; btn.className="btn-remover"; btn.textContent="Excluir";
-      btn.addEventListener("click", async () => {
+      const btnExc = document.createElement("button");
+      btnExc.type = "button"; btnExc.className = "btn-remover"; btnExc.textContent = "Excluir";
+      btnExc.addEventListener("click", async (e) => {
+        e.stopPropagation();
         if (!confirm(`Excluir o usuário "${u.usuario}"?`)) return;
         overlay(true,"Excluindo usuário…");
         try {
@@ -727,15 +719,99 @@ function renderizarConfig() {
         } catch (err) { alert(err.message||"Erro ao excluir."); }
         finally { overlay(false); }
       });
-      atd.append(btn);
+      acoes.append(btnExc);
     }
-    tr.append(atd); return tr;
+
+    li.append(av, info, acoes);
+
+    // Duplo clique abre modal de permissões (apenas para outros usuários)
+    if (!eu) {
+      li.style.cursor = "pointer";
+      li.addEventListener("dblclick", () => abrirModalPermissoes(u));
+    }
+
+    return li;
   }));
 
   // Status URL
   const su = $("secao-alterar-url"); if (su) su.hidden=false;
   const uc = $("url-configurada"); if (uc) uc.textContent="✅ Conectado ao Google Sheets";
 }
+
+// Modal de permissões
+let _permUsuario = null; // usuário sendo editado no modal
+
+function abrirModalPermissoes(u) {
+  _permUsuario = JSON.parse(JSON.stringify(u)); // cópia profunda
+  const nm = $("modal-perm-nome"); if (nm) nm.textContent = u.usuario;
+
+  const lista = $("modal-perm-lista"); if (!lista) return;
+  lista.replaceChildren(...PERMISSOES.map(([chave, label]) => {
+    const item = document.createElement("label"); item.className = "modal-perm-item";
+    const cb   = document.createElement("input"); cb.type="checkbox";
+    cb.checked = !!_permUsuario.perm[chave];
+    cb.dataset.chave = chave;
+    cb.addEventListener("change", () => {
+      _permUsuario.perm[chave] = cb.checked;
+      atualizarSecaoVerUsuarios();
+    });
+    const info = document.createElement("div"); info.className = "modal-perm-info";
+    const titulo = document.createElement("span"); titulo.className = "modal-perm-titulo"; titulo.textContent = label;
+    const desc = { ver:"Vê despesas de todos os usuários", despesas:"Acessa a aba Despesas", pagas:"Acessa a aba Pagas", adicionar:"Pode registrar novas despesas", editar:"Pode editar e marcar como pagas", remover:"Pode excluir despesas", admin:"Acesso total e às configurações" };
+    const sub = document.createElement("span"); sub.className = "modal-perm-desc"; sub.textContent = desc[chave]||"";
+    info.append(titulo, sub);
+    item.append(cb, info);
+    return item;
+  }));
+
+  atualizarSecaoVerUsuarios();
+  const m = $("modal-permissoes"); if (m) m.hidden = false;
+}
+
+function atualizarSecaoVerUsuarios() {
+  const secao = $("modal-perm-ver-usuarios"); if (!secao || !_permUsuario) return;
+  // Só mostra se não tem "ver todos" nem "admin"
+  const mostrar = !_permUsuario.perm.admin && !_permUsuario.perm.ver;
+  secao.hidden = !mostrar;
+  if (!mostrar) return;
+
+  const vlista = $("modal-perm-ver-lista"); if (!vlista) return;
+  const verAtual = Array.isArray(_permUsuario.perm.verUsuarios) ? _permUsuario.perm.verUsuarios : [];
+  const outros   = usuarios.filter(x => x.id !== _permUsuario.id);
+  vlista.replaceChildren(...outros.map(outro => {
+    const item = document.createElement("label"); item.className = "modal-perm-item modal-perm-item-sm";
+    const cb   = document.createElement("input"); cb.type="checkbox"; cb.checked=verAtual.includes(outro.id);
+    cb.addEventListener("change", () => {
+      if (!Array.isArray(_permUsuario.perm.verUsuarios)) _permUsuario.perm.verUsuarios = [];
+      if (cb.checked) { if (!_permUsuario.perm.verUsuarios.includes(outro.id)) _permUsuario.perm.verUsuarios.push(outro.id); }
+      else _permUsuario.perm.verUsuarios = _permUsuario.perm.verUsuarios.filter(id=>id!==outro.id);
+    });
+    const sp = document.createElement("span"); sp.textContent = outro.usuario;
+    item.append(cb, sp); return item;
+  }));
+  if (!outros.length) vlista.innerHTML = "<p class='dica'>Não há outros usuários.</p>";
+}
+
+function fecharModalPermissoes() {
+  const m = $("modal-permissoes"); if (m) m.hidden = true;
+  _permUsuario = null;
+}
+
+on("modal-perm-cancelar", "click", fecharModalPermissoes);
+on("modal-permissoes", "click", e => { if (e.target === $("modal-permissoes")) fecharModalPermissoes(); });
+on("modal-perm-salvar", "click", async () => {
+  if (!_permUsuario) return;
+  overlay(true, "Salvando permissões…");
+  try {
+    await apiPOST({ acao:"usuario-editar", id:_permUsuario.id, perm:_permUsuario.perm });
+    // Atualiza no array local
+    const idx = usuarios.findIndex(x => x.id === _permUsuario.id);
+    if (idx >= 0) usuarios[idx].perm = _permUsuario.perm;
+    fecharModalPermissoes();
+    renderizarConfig();
+  } catch (err) { alert(err.message||"Erro ao salvar permissões."); }
+  finally { overlay(false); }
+});
 
 // Donos
 async function salvarDonos() {

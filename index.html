@@ -241,28 +241,10 @@
         </section>
 
         <section class="painel" aria-labelledby="t-usuarios">
-          <h2 id="t-usuarios">Usuários e permissões</h2>
+          <h2 id="t-usuarios">Usuários</h2>
+          <p class="dica">Clique duas vezes em um usuário para editar as permissões.</p>
 
-          <div class="tabela-rolagem">
-            <table class="empilhar">
-              <thead>
-                <tr>
-                  <th>Usuário</th>
-                  <th class="centro">Ver todos</th>
-                  <th class="centro">Aba Despesas</th>
-                  <th class="centro">Aba Pagas</th>
-                  <th class="centro">Adicionar</th>
-                  <th class="centro">Editar</th>
-                  <th class="centro">Remover</th>
-                  <th class="centro">Administrar</th>
-                  <th>Ver usuários</th>
-                  <th><span class="so-leitor">Ações</span></th>
-                </tr>
-              </thead>
-              <tbody id="corpo-usuarios"></tbody>
-            </table>
-          </div>
-          <p class="dica">Sem a permissão "Ver despesas de todos", o usuário vê e lança apenas despesas em que ele mesmo é o dono.</p>
+          <ul id="lista-usuarios-config" class="lista-usuarios-config"></ul>
 
           <h2 class="subtitulo">Novo usuário</h2>
           <p class="dica">Só administradores podem criar usuários. Não existe cadastro na tela de login.</p>
@@ -297,6 +279,26 @@
     <div class="overlay-inner">
       <div class="spinner"></div>
       <p id="overlay-texto">Carregando…</p>
+    </div>
+  </div>
+
+  <!-- Modal de permissões do usuário -->
+  <div id="modal-permissoes" class="modal-fundo" hidden>
+    <div class="modal-caixa modal-perm-caixa" role="dialog" aria-modal="true" aria-labelledby="modal-perm-titulo">
+      <h3 id="modal-perm-titulo">Permissões de <span id="modal-perm-nome"></span></h3>
+      <p class="dica">Marque as permissões que este usuário deve ter.</p>
+
+      <div id="modal-perm-lista" class="modal-perm-lista"></div>
+
+      <div id="modal-perm-ver-usuarios" hidden>
+        <p class="dica subtitulo-perm">Ver despesas de quais usuários:</p>
+        <div id="modal-perm-ver-lista" class="modal-perm-ver-lista"></div>
+      </div>
+
+      <div class="modal-acoes" style="margin-top:20px">
+        <button type="button" id="modal-perm-cancelar" class="botao-sec">Cancelar</button>
+        <button type="button" id="modal-perm-salvar"   class="botao inline">Salvar</button>
+      </div>
     </div>
   </div>
 

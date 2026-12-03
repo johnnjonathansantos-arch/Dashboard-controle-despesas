@@ -654,3 +654,141 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
   background: var(--verde-claro);
   font-size: .85rem;
 }
+
+/* ============================================================
+   Lista de usuários em cards (configurações)
+   ============================================================ */
+.lista-usuarios-config {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.usuario-card {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  background: var(--papel);
+  border: 1.5px solid var(--linha);
+  border-radius: var(--raio);
+  box-shadow: var(--sombra-sm);
+  transition: border-color .15s, box-shadow .15s;
+  user-select: none;
+}
+.usuario-card:not(.usuario-card-eu):hover {
+  border-color: var(--verde);
+  box-shadow: var(--sombra);
+}
+.usuario-card-eu { opacity: .85; }
+.usuario-avatar {
+  flex: 0 0 40px;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--verde);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.1rem;
+  border-radius: 50%;
+}
+.usuario-info {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.usuario-info strong {
+  font-size: .95rem;
+  color: var(--tinta);
+}
+.usuario-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.perm-badge {
+  font-size: .72rem;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 20px;
+  background: var(--verde-claro);
+  color: var(--verde);
+  border: 1px solid color-mix(in srgb, var(--verde) 25%, transparent);
+}
+.perm-badge-admin {
+  background: color-mix(in srgb, var(--verde) 20%, transparent);
+  color: var(--verde-escuro);
+  border-color: var(--verde);
+}
+.usuario-acoes {
+  flex: 0 0 auto;
+}
+.usuario-card:not(.usuario-card-eu) .usuario-info::after {
+  content: "Clique duplo para editar permissões";
+  font-size: .72rem;
+  color: var(--suave);
+}
+
+/* ============================================================
+   Modal de permissões
+   ============================================================ */
+.modal-perm-caixa {
+  max-width: 480px;
+  max-height: 85vh;
+  overflow-y: auto;
+}
+.modal-perm-caixa h3 { margin-bottom: 4px; }
+
+.modal-perm-lista,
+.modal-perm-ver-lista {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+.modal-perm-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 14px;
+  border: 1.5px solid var(--linha);
+  border-radius: var(--raio);
+  cursor: pointer;
+  transition: background .12s, border-color .12s;
+}
+.modal-perm-item:hover { background: var(--verde-claro); border-color: var(--verde); }
+.modal-perm-item input[type="checkbox"] {
+  flex: 0 0 18px;
+  margin-top: 2px;
+  pointer-events: none;
+}
+.modal-perm-item:has(input:checked) {
+  background: var(--verde-claro);
+  border-color: var(--verde);
+}
+.modal-perm-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.modal-perm-titulo { font-weight: 600; font-size: .93rem; color: var(--tinta); }
+.modal-perm-desc   { font-size: .8rem; color: var(--suave); }
+.modal-perm-item-sm { padding: 8px 12px; }
+.modal-perm-item-sm .modal-perm-titulo { font-size: .88rem; font-weight: 500; }
+.subtitulo-perm {
+  margin-top: 16px;
+  font-weight: 600;
+  font-size: .88rem;
+  color: var(--suave);
+  text-transform: uppercase;
+  letter-spacing: .04em;
+}
+
+@media (max-width: 640px) {
+  .usuario-card:not(.usuario-card-eu) .usuario-info::after { display: none; }
+}
