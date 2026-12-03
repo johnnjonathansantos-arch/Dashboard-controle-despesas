@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Web finance</title>
+  <title>Controle de Despesas</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -12,7 +12,7 @@
   <main id="tela-carregando" class="login">
     <div class="login-caixa carregando-caixa">
       <div class="spinner"></div>
-      <p>Conectando ao banco…</p>
+      <p>Conectando ao Google Sheets…</p>
     </div>
   </main>
 
@@ -58,7 +58,7 @@
   <!-- APP -->
   <div id="tela-app" hidden>
     <header class="topo">
-      <h1>Web finance</h1>
+      <h1>Controle de Despesas</h1>
       <nav class="abas" aria-label="Seções">
         <button type="button" class="aba ativa" data-aba="despesas">Despesas</button>
         <button type="button" class="aba" data-aba="pagas">Pagas</button>
@@ -254,6 +254,7 @@
                   <th class="centro">Editar</th>
                   <th class="centro">Remover</th>
                   <th class="centro">Administrar</th>
+                  <th>Ver usuários</th>
                   <th><span class="so-leitor">Ações</span></th>
                 </tr>
               </thead>
@@ -297,6 +298,19 @@
     <div class="overlay-inner">
       <div class="spinner"></div>
       <p id="overlay-texto">Carregando…</p>
+    </div>
+  </div>
+
+  <!-- Modal de compartilhamento de despesa -->
+  <div id="modal-compartilhar" class="modal-fundo" hidden>
+    <div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="modal-titulo">
+      <h3 id="modal-titulo">Compartilhar despesa</h3>
+      <p class="dica">Selecione os usuários que poderão ver esta despesa.</p>
+      <ul id="modal-lista-usuarios" class="modal-usuarios"></ul>
+      <div class="modal-acoes">
+        <button type="button" id="modal-cancelar" class="botao-sec">Cancelar</button>
+        <button type="button" id="modal-salvar" class="botao inline">Salvar</button>
+      </div>
     </div>
   </div>
 </body>

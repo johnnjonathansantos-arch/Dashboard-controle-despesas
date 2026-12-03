@@ -57,8 +57,8 @@ function paraDataISO(valor) {
 // ---------- Inicialização das abas ----------
 
 function inicializarPlanilha() {
-  abaOuCriar(ABA_DESPESAS, ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm"]);
-  abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
+  abaOuCriar(ABA_DESPESAS, ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm","compartilhadoCom"]);
+  abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin","perm_verUsuarios"]);
   abaOuCriar(ABA_CONFIG,   ["chave","valor"]);
 }
 
@@ -93,6 +93,7 @@ function doPost(e) {
     if (acao === "despesa-editar")    return handleDespesaEditar(corpo);
     if (acao === "despesa-remover")   return handleDespesaRemover(corpo);
     if (acao === "despesa-pagar")     return handleDespesaPagar(corpo);
+    if (acao === "despesa-compartilhar") return handleDespesaCompartilhar(corpo);
 
     if (acao === "usuario-criar")    return handleUsuarioCriar(corpo);
     if (acao === "usuario-editar")   return handleUsuarioEditar(corpo);
@@ -110,20 +111,23 @@ function doPost(e) {
 // ---------- Usuários ----------
 
 function lerUsuarios() {
-  const aba   = abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin"]);
+  const aba   = abaOuCriar(ABA_USUARIOS, ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin","perm_verUsuarios"]);
   const linhas = todasAsLinhas(aba);
   return linhas.map((l) => ({
     id:      String(l.id),
     usuario: String(l.usuario),
     hash:    String(l.hash),
     perm: {
-      ver:       l.perm_ver       === true || l.perm_ver       === "true",
-      despesas:  l.perm_despesas  === undefined || l.perm_despesas  === "" ? true : l.perm_despesas  === true || l.perm_despesas  === "true",
-      pagas:     l.perm_pagas     === undefined || l.perm_pagas     === "" ? true : l.perm_pagas     === true || l.perm_pagas     === "true",
-      adicionar: l.perm_adicionar === true || l.perm_adicionar === "true",
-      editar:    l.perm_editar    === true || l.perm_editar    === "true",
-      remover:   l.perm_remover   === true || l.perm_remover   === "true",
-      admin:     l.perm_admin     === true || l.perm_admin     === "true",
+      ver:         l.perm_ver       === true || l.perm_ver       === "true",
+      despesas:    l.perm_despesas  === undefined || l.perm_despesas  === "" ? true : l.perm_despesas  === true || l.perm_despesas  === "true",
+      pagas:       l.perm_pagas     === undefined || l.perm_pagas     === "" ? true : l.perm_pagas     === true || l.perm_pagas     === "true",
+      adicionar:   l.perm_adicionar === true || l.perm_adicionar === "true",
+      editar:      l.perm_editar    === true || l.perm_editar    === "true",
+      remover:     l.perm_remover   === true || l.perm_remover   === "true",
+      admin:       l.perm_admin     === true || l.perm_admin     === "true",
+      verUsuarios: (function() {
+        try { return JSON.parse(String(l.perm_verUsuarios || "[]")); } catch { return []; }
+      })(),
     },
   }));
 }
@@ -133,7 +137,8 @@ function gravarUsuario(u) {
   aba.appendRow([
     u.id, u.usuario, u.hash,
     u.perm.ver, u.perm.despesas, u.perm.pagas,
-    u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
+    u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin,
+    JSON.stringify(Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [])
   ]);
 }
 
@@ -142,9 +147,10 @@ function atualizarUsuario(u) {
   const dados  = aba.getDataRange().getValues();
   for (let i = 1; i < dados.length; i++) {
     if (String(dados[i][0]) === String(u.id)) {
-      aba.getRange(i + 1, 4, 1, 7).setValues([[
+      aba.getRange(i + 1, 4, 1, 8).setValues([[
         u.perm.ver, u.perm.despesas, u.perm.pagas,
-        u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin
+        u.perm.adicionar, u.perm.editar, u.perm.remover, u.perm.admin,
+        JSON.stringify(Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [])
       ]]);
       return true;
     }
@@ -210,15 +216,18 @@ function lerDespesas() {
   const aba    = abaOuCriar(ABA_DESPESAS, ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm"]);
   const linhas = todasAsLinhas(aba);
   return linhas.map((l) => ({
-    id:        String(l.id),
-    valor:     parseFloat(l.valor) || 0,
-    dono:      String(l.dono),
-    data:      paraDataISO(l.data),
-    pagamento: String(l.pagamento),
-    motivo:    String(l.motivo),
-    notas:     String(l.notas),
-    pago:      l.pago === true || l.pago === "true",
-    pagoEm:    paraDataISO(l.pagoEm),
+    id:               String(l.id),
+    valor:            parseFloat(l.valor) || 0,
+    dono:             String(l.dono),
+    data:             paraDataISO(l.data),
+    pagamento:        String(l.pagamento),
+    motivo:           String(l.motivo),
+    notas:            String(l.notas),
+    pago:             l.pago === true || l.pago === "true",
+    pagoEm:           paraDataISO(l.pagoEm),
+    compartilhadoCom: (function() {
+      try { return JSON.parse(String(l.compartilhadoCom || "[]")); } catch { return []; }
+    })(),
   }));
 }
 
@@ -232,7 +241,18 @@ function handleDados(e) {
   const todasDespesas = lerDespesas();
   const minhasDespesas = u.perm.admin || u.perm.ver
     ? todasDespesas
-    : todasDespesas.filter((d) => d.dono.toLowerCase() === u.usuario.toLowerCase());
+    : todasDespesas.filter((d) => {
+        // É o dono
+        if (d.dono.toLowerCase() === u.usuario.toLowerCase()) return true;
+        // A despesa foi compartilhada com este usuário
+        if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.includes(u.id)) return true;
+        // Tem permissão de ver as despesas de usuários específicos
+        if (Array.isArray(u.perm.verUsuarios) && u.perm.verUsuarios.length > 0) {
+          const donoUser = usuarios.find((x) => x.usuario.toLowerCase() === d.dono.toLowerCase());
+          if (donoUser && u.perm.verUsuarios.includes(donoUser.id)) return true;
+        }
+        return false;
+      });
 
   const config = lerConfig();
   const result = { usuario: { id: u.id, usuario: u.usuario, perm: u.perm }, despesas: minhasDespesas, config };
@@ -248,13 +268,14 @@ function handleDespesaAdicionar(corpo) {
   aba.appendRow([
     id,
     parseFloat(corpo.valor) || 0,
-    corpo.dono     || "Sem dono",
-    corpo.data     || "",
-    corpo.pagamento|| "",
-    corpo.motivo   || "",
-    corpo.notas    || "",
+    corpo.dono      || "Sem dono",
+    corpo.data      || "",
+    corpo.pagamento || "",
+    corpo.motivo    || "",
+    corpo.notas     || "",
     false,
-    ""
+    "",
+    "[]"  // compartilhadoCom vazio
   ]);
   return resposta({ ok: true, id });
 }
@@ -306,6 +327,20 @@ function handleDespesaPagar(corpo) {
     }
   }
   return resposta({ ok: true, alteradas });
+}
+
+function handleDespesaCompartilhar(corpo) {
+  const aba   = abaOuCriar(ABA_DESPESAS);
+  const dados = aba.getDataRange().getValues();
+  const ids   = Array.isArray(corpo.compartilhadoCom) ? corpo.compartilhadoCom : [];
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === String(corpo.id)) {
+      // coluna 10 (índice 9) = compartilhadoCom
+      aba.getRange(i + 1, 10).setValue(JSON.stringify(ids));
+      return resposta({ ok: true });
+    }
+  }
+  return erro("Despesa não encontrada.", 404);
 }
 
 // ---------- Usuários (admin) ----------
@@ -376,12 +411,18 @@ function lerConfig() {
 }
 
 function handleConfigSalvar(corpo) {
+  // Valida que o chamador é um usuário existente
+  const uid      = corpo.uid || "";
+  const usuarios = lerUsuarios();
+  if (uid && !usuarios.find((u) => u.id === uid)) {
+    return erro("Sessão inválida. Faça login novamente.", 401);
+  }
   const aba    = abaOuCriar(ABA_CONFIG, ["chave","valor"]);
   const cfg    = corpo.config || {};
   const chaves = ["dono","data","pagamento","motivo","notas"];
   if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).clearContent();
   chaves.forEach((k) => aba.appendRow([k, !!cfg[k]]));
-  // Salva lista de donos como JSON na mesma aba
+  // Salva lista de donos como JSON
   const donos = Array.isArray(cfg.donos) ? cfg.donos : [];
   aba.appendRow(["donos", JSON.stringify(donos)]);
   return resposta({ ok: true, config: lerConfig() });

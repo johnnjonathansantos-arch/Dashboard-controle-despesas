@@ -28,18 +28,18 @@
 [data-tema="escuro"] {
   --fundo:        #0d1a16;
   --fundo-grad:   linear-gradient(135deg, #071510 0%, #0d1a16 45%, #0a1f1a 100%);
-  --papel:        #152219;
+  --papel:        #0a0a0a;
   --tinta:        #e0ecea;
   --suave:        #8aaba5;
-  --linha:        #2a3f38;
+  --linha:        #1e2e29;
   --verde:        #2d9070;
   --verde-claro:  #0f2b22;
   --verde-escuro: #1d6b57;
   --verde-hover:  #3aae88;
   --vermelho:     #d96b5a;
-  --sombra-sm:    0 1px 3px rgba(0,0,0,.35);
-  --sombra:       0 4px 12px rgba(0,0,0,.45);
-  --sombra-lg:    0 8px 24px rgba(0,0,0,.55);
+  --sombra-sm:    0 1px 3px rgba(0,0,0,.5);
+  --sombra:       0 4px 12px rgba(0,0,0,.6);
+  --sombra-lg:    0 8px 24px rgba(0,0,0,.7);
 }
 
 /* ============================================================
@@ -550,4 +550,106 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 @media (prefers-reduced-motion: reduce) {
   .barra > span { transition: none; }
   .spinner { animation: none; }
+}
+
+/* ============================================================
+   Modal de compartilhamento
+   ============================================================ */
+.modal-fundo {
+  position: fixed;
+  inset: 0;
+  z-index: 500;
+  background: rgba(0,0,0,.5);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  backdrop-filter: blur(2px);
+}
+.modal-caixa {
+  background: var(--papel);
+  border: 1px solid var(--linha);
+  border-radius: var(--raio);
+  box-shadow: var(--sombra-lg);
+  padding: 28px 24px;
+  width: 100%;
+  max-width: 400px;
+}
+.modal-caixa h3 {
+  margin: 0 0 6px;
+  font-family: var(--serif);
+  font-size: 1.1rem;
+}
+.modal-caixa .dica { margin-bottom: 16px; }
+.modal-usuarios {
+  list-style: none;
+  margin: 0 0 20px;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.modal-usuarios li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border: 1.5px solid var(--linha);
+  border-radius: var(--raio);
+  cursor: pointer;
+  transition: background .15s, border-color .15s;
+}
+.modal-usuarios li:hover { background: var(--verde-claro); border-color: var(--verde); }
+.modal-usuarios li.selecionado { background: var(--verde-claro); border-color: var(--verde); }
+.modal-usuarios li input[type="checkbox"] { pointer-events: none; }
+.modal-acoes { display: flex; gap: 10px; justify-content: flex-end; }
+
+/* Badge "compartilhado" na tabela */
+.badge-comp {
+  display: inline-block;
+  font-size: .72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 20px;
+  background: var(--verde-claro);
+  color: var(--verde);
+  border: 1px solid color-mix(in srgb, var(--verde) 30%, transparent);
+  vertical-align: middle;
+  margin-left: 5px;
+  white-space: nowrap;
+}
+
+/* Botão compartilhar na tabela */
+.btn-compartilhar {
+  font: inherit; font-size: .85rem; font-weight: 600;
+  cursor: pointer; background: none;
+  border: 1.5px solid transparent;
+  border-radius: var(--raio);
+  padding: 7px 10px; min-height: 36px;
+  color: var(--suave);
+  transition: color .15s, background .15s, border-color .15s;
+  -webkit-tap-highlight-color: transparent;
+}
+.btn-compartilhar:hover { color: var(--verde); border-color: var(--verde); background: var(--verde-claro); }
+
+/* Visibilidade por usuário em configurações */
+.perm-usuarios-lista {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.perm-usuarios-lista li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  border: 1.5px solid var(--linha);
+  background: var(--verde-claro);
+  font-size: .85rem;
 }

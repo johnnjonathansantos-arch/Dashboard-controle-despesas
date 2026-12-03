@@ -49,13 +49,14 @@ const OBRIGATORIOS_PADRAO = {
 };
 
 const PERMISSOES = [
-  ["ver",       "Ver despesas de todos"],
-  ["despesas",  "Aba Despesas"],
-  ["pagas",     "Aba Pagas"],
-  ["adicionar", "Adicionar"],
-  ["editar",    "Editar"],
-  ["remover",   "Remover"],
-  ["admin",     "Administrar"],
+  ["ver",         "Ver despesas de todos"],
+  ["despesas",    "Aba Despesas"],
+  ["pagas",       "Aba Pagas"],
+  ["adicionar",   "Adicionar"],
+  ["editar",      "Editar"],
+  ["remover",     "Remover"],
+  ["admin",       "Administrar"],
+  // verUsuarios não entra aqui — é gerenciado separadamente na tabela
 ];
 
 const $ = (id) => document.getElementById(id);
@@ -133,7 +134,7 @@ async function sheetsGET(params) {
   const url = new URL(SHEETS_URL);
   Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const res  = await fetch(url.toString(), { redirect: "follow", signal: controller.signal });
     const json = await res.json();
@@ -146,7 +147,7 @@ async function sheetsGET(params) {
 
 async function sheetsPOST(corpo) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 30000);
   try {
     const res  = await fetch(SHEETS_URL, {
       method:   "POST",
@@ -168,11 +169,12 @@ async function carregarDados() {
   const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
   const res = await sheetsGET({ acao: "dados", uid });
 
-  // Normaliza datas que chegam como objeto Date ou string do Sheets
+  // Normaliza datas e campo compartilhadoCom
   despesas = (res.despesas || []).map((d) => ({
     ...d,
-    data:   normalizarDataISO(d.data),
-    pagoEm: normalizarDataISO(d.pagoEm),
+    data:             normalizarDataISO(d.data),
+    pagoEm:           normalizarDataISO(d.pagoEm),
+    compartilhadoCom: Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [],
   }));
 
   config = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
@@ -675,26 +677,32 @@ $("corpo-tabela").addEventListener("click", async (e) => {
     return;
   }
   const btnRemover = e.target.closest("[data-remover]");
-  if (!btnRemover || !pode("remover")) return;
-  if (!confirm("Remover esta despesa?")) return;
-  const id = btnRemover.dataset.remover;
-
-  setBloqueio(true, "Removendo…");
-  try {
-    if (MODO_SHEETS()) {
-      await sheetsPOST({ acao: "despesa-remover", id });
-      await carregarDados();
-    } else {
-      despesas = despesas.filter((d) => d.id !== id);
-      gravar(CHAVE_DESPESAS, despesas);
+  if (btnRemover && pode("remover")) {
+    if (!confirm("Remover esta despesa?")) return;
+    const id = btnRemover.dataset.remover;
+    setBloqueio(true, "Removendo…");
+    try {
+      if (MODO_SHEETS()) {
+        await sheetsPOST({ acao: "despesa-remover", id });
+        await carregarDados();
+      } else {
+        despesas = despesas.filter((d) => d.id !== id);
+        gravar(CHAVE_DESPESAS, despesas);
+      }
+      selecionadas.delete(id);
+      if (editandoId === id) sairModoEdicao();
+      renderizar();
+    } catch (err) {
+      alert(err.message || "Erro ao remover.");
+    } finally {
+      setBloqueio(false);
     }
-    selecionadas.delete(id);
-    if (editandoId === id) sairModoEdicao();
-    renderizar();
-  } catch (err) {
-    alert(err.message || "Erro ao remover.");
-  } finally {
-    setBloqueio(false);
+    return;
+  }
+  const btnComp = e.target.closest("[data-compartilhar]");
+  if (btnComp) {
+    const d = despesas.find((x) => x.id === btnComp.dataset.compartilhar);
+    if (d) abrirModalCompartilhar(d);
   }
 });
 
@@ -712,6 +720,81 @@ function mostrarOverlay(ativo, texto) {
     el.hidden = true;
   }
 }
+
+/* ==========================================================================
+   Modal de compartilhamento
+   ========================================================================== */
+
+let _modalDespesaId   = null;
+let _modalSelecionados = new Set();
+
+function abrirModalCompartilhar(d) {
+  _modalDespesaId    = d.id;
+  _modalSelecionados = new Set(Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : []);
+
+  // Monta lista de usuários excluindo o próprio dono e o usuário logado
+  const lista = $("modal-lista-usuarios");
+  const outrosUsuarios = usuarios.filter(
+    (u) => u.usuario.toLowerCase() !== d.dono.toLowerCase() && u.id !== atual.id
+  );
+
+  if (outrosUsuarios.length === 0) {
+    lista.innerHTML = "<li style='padding:12px;color:var(--suave)'>Não há outros usuários cadastrados.</li>";
+  } else {
+    lista.replaceChildren(
+      ...outrosUsuarios.map((u) => {
+        const li  = document.createElement("li");
+        li.classList.toggle("selecionado", _modalSelecionados.has(u.id));
+        const cb  = document.createElement("input"); cb.type = "checkbox";
+        cb.checked = _modalSelecionados.has(u.id);
+        const nome = document.createElement("span"); nome.textContent = u.usuario;
+        li.append(cb, nome);
+        li.addEventListener("click", () => {
+          if (_modalSelecionados.has(u.id)) _modalSelecionados.delete(u.id);
+          else _modalSelecionados.add(u.id);
+          cb.checked = _modalSelecionados.has(u.id);
+          li.classList.toggle("selecionado", cb.checked);
+        });
+        return li;
+      })
+    );
+  }
+
+  $("modal-compartilhar").hidden = false;
+}
+
+function fecharModal() {
+  $("modal-compartilhar").hidden = true;
+  _modalDespesaId    = null;
+  _modalSelecionados = new Set();
+}
+
+$("modal-cancelar").addEventListener("click", fecharModal);
+$("modal-compartilhar").addEventListener("click", (e) => {
+  if (e.target === $("modal-compartilhar")) fecharModal();
+});
+
+$("modal-salvar").addEventListener("click", async () => {
+  if (!_modalDespesaId) return;
+  const ids = [..._modalSelecionados];
+  mostrarOverlay(true, "Compartilhando…");
+  try {
+    if (MODO_SHEETS()) {
+      await sheetsPOST({ acao: "despesa-compartilhar", id: _modalDespesaId, compartilhadoCom: ids });
+      await carregarDados();
+    } else {
+      const d = despesas.find((x) => x.id === _modalDespesaId);
+      if (d) d.compartilhadoCom = ids;
+      gravar(CHAVE_DESPESAS, despesas);
+    }
+    fecharModal();
+    renderizar();
+  } catch (err) {
+    alert(err.message || "Erro ao compartilhar.");
+  } finally {
+    mostrarOverlay(false);
+  }
+});
 
 /* ==========================================================================
    Seleção e Pagas
@@ -796,10 +879,27 @@ $("f-limpar").addEventListener("click", () => { limparFiltros(); renderizar(); }
 function despesasVisiveis() {
   const pagas = visao === "pagas";
   let base = despesas;
+
   if (!pode("ver")) {
-    const nome = atual.usuario.toLowerCase();
-    base = despesas.filter((d) => d.dono.toLowerCase() === nome);
+    const meuId   = atual.id;
+    const meuNome = atual.usuario.toLowerCase();
+    // IDs de usuários cujas despesas posso ver (configurado pelo admin)
+    const verIds  = Array.isArray(atual.perm.verUsuarios) ? atual.perm.verUsuarios : [];
+
+    base = despesas.filter((d) => {
+      // É dono
+      if (d.dono.toLowerCase() === meuNome) return true;
+      // A despesa foi compartilhada comigo
+      if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.includes(meuId)) return true;
+      // Tenho permissão de ver as despesas deste usuário (por ID)
+      if (verIds.length > 0) {
+        const donoUser = usuarios.find((u) => u.usuario.toLowerCase() === d.dono.toLowerCase());
+        if (donoUser && verIds.includes(donoUser.id)) return true;
+      }
+      return false;
+    });
   }
+
   return base.filter((d) => !!d.pago === pagas);
 }
 
@@ -925,6 +1025,20 @@ function renderizarTabela(lista, totalBase) {
         btn.className = "btn-remover"; btn.textContent = "Remover"; btn.dataset.remover = d.id;
         acao.append(btn);
       }
+      // Botão compartilhar (só para o dono da despesa ou admin)
+      const euSouDono = d.dono.toLowerCase() === atual.usuario.toLowerCase();
+      if ((euSouDono || pode("admin")) && pode("editar")) {
+        const btn = document.createElement("button"); btn.type = "button";
+        btn.className = "btn-compartilhar"; btn.textContent = "Compartilhar";
+        btn.dataset.compartilhar = d.id;
+        // Badge se já compartilhado
+        if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.length > 0) {
+          const badge = document.createElement("span"); badge.className = "badge-comp";
+          badge.textContent = `+${d.compartilhadoCom.length}`;
+          btn.append(badge);
+        }
+        acao.append(btn);
+      }
       tr.append(acao);
       return tr;
     })
@@ -959,7 +1073,8 @@ function renderizar() {
 async function salvarDonosCadastrados() {
   config.donos = donosCadastrados;
   if (MODO_SHEETS()) {
-    const res = await sheetsPOST({ acao: "config-salvar", config });
+    const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
+    const res = await sheetsPOST({ acao: "config-salvar", uid, config });
     config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
     donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : donosCadastrados;
   } else {
@@ -1026,8 +1141,8 @@ $("form-dono").addEventListener("submit", async (e) => {
     $("novo-dono").value = "";
     $("novo-dono").focus();
   } catch (err) {
-    erro.textContent = err.message || "Erro ao salvar dono.";
     donosCadastrados = donosCadastrados.filter((d) => d !== nome);
+    erro.textContent = "Erro ao salvar: " + (err.message || "Tente novamente.");
   } finally {
     mostrarOverlay(false);
   }
@@ -1049,7 +1164,8 @@ function renderizarConfig() {
         config[campo] = cb.checked;
         try {
           if (MODO_SHEETS()) {
-            const res = await sheetsPOST({ acao: "config-salvar", config });
+            const uid = localStorage.getItem(CHAVE_SESSAO_UID) || (atual && atual.id) || "";
+            const res = await sheetsPOST({ acao: "config-salvar", uid, config });
             config = { ...OBRIGATORIOS_PADRAO, ...res.config, valor: true };
           } else {
             gravar(CHAVE_CONFIG, config);
@@ -1099,6 +1215,45 @@ function renderizarConfig() {
         });
         td.append(cb); tr.append(td);
       });
+
+      // Coluna "Ver usuários" — seleção múltipla de usuários cujas despesas este usuário pode ver
+      const tdVer = document.createElement("td"); tdVer.dataset.label = "Ver usuários";
+      if (eu || u.perm.admin || u.perm.ver) {
+        // Admin ou "ver todos" já inclui todos — não precisa de seleção individual
+        const aviso = document.createElement("span"); aviso.className = "dica"; aviso.style.fontSize = ".8rem";
+        aviso.textContent = u.perm.admin || u.perm.ver ? "Todos" : "—";
+        tdVer.append(aviso);
+      } else {
+        const verAtual = Array.isArray(u.perm.verUsuarios) ? u.perm.verUsuarios : [];
+        const outros   = usuarios.filter((x) => x.id !== u.id);
+        const wrap     = document.createElement("div"); wrap.style.display = "flex"; wrap.style.flexWrap = "wrap"; wrap.style.gap = "4px";
+        outros.forEach((outro) => {
+          const pill = document.createElement("label"); pill.style.cursor = "pointer";
+          const cbU  = document.createElement("input"); cbU.type = "checkbox";
+          cbU.checked = verAtual.includes(outro.id);
+          cbU.style.marginRight = "4px";
+          cbU.addEventListener("change", async () => {
+            if (!Array.isArray(u.perm.verUsuarios)) u.perm.verUsuarios = [];
+            if (cbU.checked) { if (!u.perm.verUsuarios.includes(outro.id)) u.perm.verUsuarios.push(outro.id); }
+            else { u.perm.verUsuarios = u.perm.verUsuarios.filter((id) => id !== outro.id); }
+            mostrarOverlay(true, "Salvando permissão…");
+            try {
+              if (MODO_SHEETS()) await sheetsPOST({ acao: "usuario-editar", id: u.id, perm: u.perm });
+              else gravar(CHAVE_USUARIOS, usuarios);
+            } catch {
+              cbU.checked = !cbU.checked;
+              if (cbU.checked) u.perm.verUsuarios.push(outro.id);
+              else u.perm.verUsuarios = u.perm.verUsuarios.filter((id) => id !== outro.id);
+            } finally {
+              mostrarOverlay(false);
+            }
+          });
+          pill.append(cbU, document.createTextNode(outro.usuario));
+          wrap.append(pill);
+        });
+        tdVer.append(outros.length ? wrap : Object.assign(document.createElement("span"), { textContent: "—", className: "dica" }));
+      }
+      tr.append(tdVer);
 
       const acao = document.createElement("td");
       if (!eu) {
@@ -1279,8 +1434,9 @@ async function iniciarApp(temUsuarios) {
         const res = await sheetsGET({ acao: "dados", uid });
         despesas  = (res.despesas || []).map((d) => ({
           ...d,
-          data:   normalizarDataISO(d.data),
-          pagoEm: normalizarDataISO(d.pagoEm),
+          data:             normalizarDataISO(d.data),
+          pagoEm:           normalizarDataISO(d.pagoEm),
+          compartilhadoCom: Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [],
         }));
         config    = { ...OBRIGATORIOS_PADRAO, ...(res.config || {}), valor: true };
         donosCadastrados = Array.isArray(res.config && res.config.donos) ? res.config.donos : [];
