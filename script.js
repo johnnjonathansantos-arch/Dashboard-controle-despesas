@@ -1,3 +1,16 @@
+/* ==========================================================================
+   Proteção global contra erros de inicialização
+   ========================================================================== */
+window.addEventListener("error", (e) => {
+  const msgEl = document.getElementById("msg-carregando");
+  const btnEl = document.getElementById("btn-tentar-novamente");
+  const telaEl = document.getElementById("tela-carregando");
+  if (telaEl && !telaEl.hidden) {
+    if (msgEl) msgEl.textContent = "⚠️ Erro: " + (e.message || "falha ao carregar o script.");
+    if (btnEl) btnEl.hidden = false;
+  }
+});
+
 "use strict";
 
 /* ==========================================================================
@@ -1416,12 +1429,15 @@ async function iniciarApp(temUsuarios) {
 }
 
 (async function iniciar() {
+  const msgEl  = $("msg-carregando");
+  const btnEl  = $("btn-tentar-novamente");
+
   $("tela-carregando").hidden = false;
   $("tela-login").hidden      = true;
   $("tela-url").hidden        = true;
   $("tela-app").hidden        = true;
-  $("btn-tentar-novamente").hidden = true;
-  $("msg-carregando").textContent  = "Conectando ao Google Sheets…";
+  if (btnEl)  btnEl.hidden = true;
+  if (msgEl)  msgEl.textContent = "Conectando ao Google Sheets…";
 
   try {
     const status = await sheetsGET({ acao: "status" });
@@ -1458,12 +1474,12 @@ async function iniciarApp(temUsuarios) {
     mostrarLogin(!status.temUsuarios);
   } catch (err) {
     planilhaTemUsuarios = false;
-    // Mostra mensagem de erro na própria tela de carregamento com botão de retry
     const abortado = err && err.name === "AbortError";
-    $("msg-carregando").textContent = abortado
+    const msg = abortado
       ? "⏱ Tempo limite. Verifique sua conexão."
       : "⚠️ Não foi possível conectar ao Google Sheets.";
-    $("btn-tentar-novamente").hidden = false;
+    if (msgEl)  msgEl.textContent = msg;
+    if (btnEl)  btnEl.hidden = false;
   }
 })();
 
