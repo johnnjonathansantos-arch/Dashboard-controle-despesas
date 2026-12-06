@@ -10,16 +10,31 @@ function $(id) { return document.getElementById(id); }
 function on(id, ev, fn) { const el = $(id); if (el) el.addEventListener(ev, fn); }
 
 // ---------- URL do Apps Script ----------
-const SHEETS_URL = "https://script.google.com/macros/s/AKfycbwqJSlUZnqkZAm2Q4I5rYgU8K7QMRirw80OchJoqXqU-jsV4V7XwDLgvOIdsPCuNia8/exec";
-const CHAVE_UID  = "fin_uid";
-const CHAVE_TEMA = "fin_tema";
+// A URL fica só neste navegador (localStorage), nunca no código-fonte.
+const CHAVE_URL   = "fin_sheets_url";
+const CHAVE_TOKEN = "fin_token";
+const CHAVE_TEMA  = "fin_tema";
+let SHEETS_URL = localStorage.getItem(CHAVE_URL) || "";
+
+function urlSheetsValida(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === "https:" && u.hostname === "script.google.com" &&
+      /^\/macros\/s\/[\w-]+\/exec$/.test(u.pathname);
+  } catch { return false; }
+}
+if (SHEETS_URL && !urlSheetsValida(SHEETS_URL)) SHEETS_URL = "";
 
 // ---------- Estado global ----------
 let atual           = null;   // usuário logado
 let usuarios        = [];
 let despesas        = [];
+let lixeira         = [];
+let recorrentes     = [];
 let config          = {};
 let donosCadastrados = [];
+let categoriasCadastradas = [];
+let mesResumo       = ""; // "AAAA-MM" do resumo mensal
 let visao           = "despesas";
 let editandoId      = null;
 let ultimaLista     = [];
@@ -38,8 +53,10 @@ const PAGAMENTOS = {
 const CAMPOS = {
   valor: "Valor", dono: "Dono da despesa", data: "Data da compra",
   pagamento: "Forma de pagamento", motivo: "Motivo", notas: "Anotações",
+  categoria: "Categoria", vencimento: "Vencimento",
 };
-const OBRIG_PADRAO = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false };
+const OBRIG_PADRAO = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false, categoria: false, vencimento: false };
+const CATEGORIAS_PADRAO = ["Moradia","Mercado","Transporte","Saúde","Lazer","Educação","Assinaturas","Outros"];
 const PERMISSOES = [
   ["ver","Ver despesas de todos"], ["despesas","Aba Despesas"], ["pagas","Aba Pagas"],
   ["adicionar","Adicionar"], ["editar","Editar"], ["remover","Remover"], ["admin","Administrar"],
@@ -77,15 +94,11 @@ function pode(p) {
   return !!atual.perm[p];
 }
 
-// ---------- SHA-256 puro (modo offline) ----------
-const K256=[0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2];
-function sha256Puro(txt){const b=new TextEncoder().encode(txt),l=b.length,t=(((l+8)>>6)+1)<<6,u=new Uint8Array(t);u.set(b);u[l]=0x80;const v=new DataView(u.buffer);v.setUint32(t-8,Math.floor(l*8/0x100000000));v.setUint32(t-4,(l*8)>>>0);const H=[0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19],w=new Array(64),r=(x,n)=>(x>>>n)|(x<<(32-n));for(let i=0;i<t;i+=64){for(let j=0;j<16;j++)w[j]=v.getUint32(i+j*4);for(let j=16;j<64;j++){const s0=r(w[j-15],7)^r(w[j-15],18)^(w[j-15]>>>3),s1=r(w[j-2],17)^r(w[j-2],19)^(w[j-2]>>>10);w[j]=(w[j-16]+s0+w[j-7]+s1)|0}let[a,b,c,d,e,f,g,h]=H;for(let j=0;j<64;j++){const S1=r(e,6)^r(e,11)^r(e,25),ch=(e&f)^(~e&g),t1=(h+S1+ch+K256[j]+w[j])|0,S0=r(a,2)^r(a,13)^r(a,22),maj=(a&b)^(a&c)^(b&c),t2=(S0+maj)|0;h=g;g=f;f=e;e=(d+t1)|0;d=c;c=b;b=a;a=(t1+t2)|0}H[0]=(H[0]+a)|0;H[1]=(H[1]+b)|0;H[2]=(H[2]+c)|0;H[3]=(H[3]+d)|0;H[4]=(H[4]+e)|0;H[5]=(H[5]+f)|0;H[6]=(H[6]+g)|0;H[7]=(H[7]+h)|0}return H.map(x=>(x>>>0).toString(16).padStart(8,"0")).join("")}
-async function hashSenha(t){if(window.crypto?.subtle){try{const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return Array.from(new Uint8Array(b)).map(x=>x.toString(16).padStart(2,"0")).join("")}catch{}}return sha256Puro(t)}
-
 // ==========================================================================
 // COMUNICAÇÃO COM O APPS SCRIPT
 // ==========================================================================
 async function apiGET(params) {
+  if (!SHEETS_URL) throw new Error("URL do Google Sheets não configurada.");
   const url = new URL(SHEETS_URL);
   Object.entries(params).forEach(([k,v]) => url.searchParams.set(k, v));
   const ctrl = new AbortController();
@@ -98,31 +111,42 @@ async function apiGET(params) {
   } finally { clearTimeout(tmr); }
 }
 async function apiPOST(corpo) {
+  if (!SHEETS_URL) throw new Error("URL do Google Sheets não configurada.");
+  const token = localStorage.getItem(CHAVE_TOKEN) || "";
   const ctrl = new AbortController();
   const tmr  = setTimeout(() => ctrl.abort(), 15000);
   try {
     const res  = await fetch(SHEETS_URL, {
       method: "POST", redirect: "follow",
       headers: { "Content-Type": "text/plain" },
-      body: JSON.stringify(corpo), signal: ctrl.signal,
+      body: JSON.stringify({ ...corpo, token }), signal: ctrl.signal,
     });
     const json = await res.json();
     if (json.erro) throw new Error(json.erro);
     return json;
   } finally { clearTimeout(tmr); }
 }
-async function carregarDados() {
-  const uid = localStorage.getItem(CHAVE_UID) || (atual?.id) || "";
-  const res = await apiGET({ acao: "dados", uid });
-  despesas = (res.despesas || []).map(d => ({
+function normalizarDespesa(d) {
+  return {
     ...d,
     data:             normalizarData(d.data),
     pagoEm:           normalizarData(d.pagoEm),
+    vencimento:       normalizarData(d.vencimento),
+    categoria:        d.categoria || "",
     compartilhadoCom: Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [],
-  }));
-  config          = { ...OBRIG_PADRAO, ...(res.config || {}), valor: true };
-  donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : [];
+  };
+}
+function aplicarDados(res) {
+  despesas    = (res.despesas || []).map(normalizarDespesa);
+  lixeira     = (res.lixeira || []).map(normalizarDespesa);
+  recorrentes = Array.isArray(res.recorrentes) ? res.recorrentes : [];
+  config      = { ...OBRIG_PADRAO, ...(res.config || {}), valor: true };
+  donosCadastrados      = Array.isArray(res.config?.donos) ? res.config.donos : [];
+  categoriasCadastradas = Array.isArray(res.config?.categorias) ? res.config.categorias : CATEGORIAS_PADRAO.slice();
   if (res.usuarios) usuarios = res.usuarios;
+}
+async function carregarDados() {
+  aplicarDados(await apiPOST({ acao: "dados" }));
 }
 
 // ==========================================================================
@@ -161,21 +185,24 @@ function mostrarLogin(primeiro) {
   $("tela-login").hidden      = false;
   $("login-titulo").textContent = primeiro ? "Criar acesso" : "Entrar";
   $("login-botao").textContent  = primeiro ? "Criar acesso" : "Entrar";
-  $("login-dica").textContent   = primeiro ? "Primeiro acesso: este usuário será o administrador." : "";
+  $("login-dica").textContent   = primeiro ? "Primeiro acesso: este usuário será o administrador. A senha precisa ter ao menos 8 caracteres." : "";
   $("login-importar").hidden    = !primeiro;
   $("login-erro").textContent   = "";
   $("form-login").reset();
   $("login-usuario").focus();
 }
 
-async function entrar(usuario) {
+async function entrar(usuario, token) {
   atual = usuario;
-  localStorage.setItem(CHAVE_UID, usuario.id);
+  if (token) localStorage.setItem(CHAVE_TOKEN, token);
   overlay(true, "Carregando dados…");
   try { await carregarDados(); }
   catch {
     overlay(false);
-    $("login-erro").textContent = "Não foi possível carregar os dados. Verifique a conexão.";
+    localStorage.removeItem(CHAVE_TOKEN);
+    atual = null;
+    mostrarLogin(!planilhaTemUsuarios);
+    $("login-erro").textContent = "Não foi possível carregar os dados. Faça login novamente.";
     return;
   }
   overlay(false);
@@ -203,31 +230,51 @@ on("form-login", "submit", async (e) => {
       res = await apiPOST({ acao: "login", usuario: nome, senha });
     }
     overlay(false);
-    await entrar(res.usuario);
+    await entrar(res.usuario, res.token);
   } catch (err) {
     overlay(false);
     $("login-erro").textContent = err.message || "Erro ao entrar.";
   }
 });
 
-on("btn-sair", "click", () => {
-  localStorage.removeItem(CHAVE_UID);
+on("btn-sair", "click", async () => {
+  try { await apiPOST({ acao: "logout" }); } catch { /* sessão expira sozinha */ }
+  localStorage.removeItem(CHAVE_TOKEN);
+  localStorage.removeItem("fin_uid");
   atual = null;
-  mostrarLogin(usuarios.length === 0);
+  usuarios = [];
+  mostrarLogin(!planilhaTemUsuarios);
 });
 
 // ==========================================================================
-// URL (tela secundária para trocar o Apps Script)
+// URL do Apps Script (configurada neste navegador)
 // ==========================================================================
-on("form-url", "submit", async (e) => {
+function mostrarTelaUrl() {
+  $("tela-carregando").hidden = true;
+  $("tela-login").hidden = true;
+  $("tela-app").hidden = true;
+  $("tela-url").hidden = false;
+  $("url-atual").value = SHEETS_URL;
+  $("url-erro").textContent = "";
+  $("btn-url-pular").hidden = !SHEETS_URL;
+  $("url-atual").focus();
+}
+on("form-url", "submit", (e) => {
   e.preventDefault();
-  // Funcionalidade removida da tela principal — mantido por compatibilidade
-  $("tela-url").hidden = true;
-  mostrarLogin(usuarios.length === 0);
+  const url = $("url-atual").value.trim();
+  if (!urlSheetsValida(url)) {
+    $("url-erro").textContent = "URL inválida. Cole a URL do Web App, terminada em /exec.";
+    return;
+  }
+  localStorage.setItem(CHAVE_URL, url);
+  localStorage.removeItem(CHAVE_TOKEN);
+  localStorage.removeItem("fin_uid");
+  location.reload();
 });
 on("btn-url-pular", "click", () => {
   $("tela-url").hidden = true;
-  mostrarLogin(usuarios.length === 0);
+  if (atual) $("tela-app").hidden = false;
+  else mostrarLogin(!planilhaTemUsuarios);
 });
 
 // ==========================================================================
@@ -245,14 +292,18 @@ function atualizarVisibilidadeAbas() {
   if (bd) bd.hidden = !pode("despesas");
   if (bp) bp.hidden = !pode("pagas");
   const bc = $("aba-config-btn"); if (bc) bc.hidden = !pode("admin");
+  const bl = $("aba-lixeira-btn"); if (bl) bl.hidden = !pode("remover");
 }
 function trocarAba(nome) {
   if (nome === "config"   && !pode("admin"))    nome = primeiraAbaPermitida();
+  if (nome === "lixeira"  && !pode("remover"))  nome = primeiraAbaPermitida();
   if (nome === "despesas" && !pode("despesas")) nome = primeiraAbaPermitida();
   if (nome === "pagas"    && !pode("pagas"))    nome = primeiraAbaPermitida();
   const lista = nome === "despesas" || nome === "pagas";
   $("aba-despesas").hidden = !lista;
+  $("aba-lixeira").hidden  = nome !== "lixeira";
   $("aba-config").hidden   = nome !== "config";
+  if (nome === "lixeira") renderizarLixeira();
   document.querySelectorAll(".aba").forEach(b => b.classList.toggle("ativa", b.dataset.aba === nome));
   if (lista) {
     visao = nome;
@@ -287,7 +338,7 @@ document.querySelectorAll(".aba").forEach(b => b.addEventListener("click", () =>
 // ==========================================================================
 function prepararFormulario() {
   if (!atual) return;
-  Object.entries({ valor:"d-valor",dono:"d-dono",data:"d-data",pagamento:"d-pagamento",motivo:"d-motivo",notas:"d-notas" })
+  Object.entries({ valor:"d-valor",dono:"d-dono",data:"d-data",pagamento:"d-pagamento",motivo:"d-motivo",notas:"d-notas",categoria:"d-categoria",vencimento:"d-vencimento" })
     .forEach(([campo, id]) => { const el = $(id); if (el) el.required = !!config[campo]; });
   document.querySelectorAll("label[data-campo]").forEach(l => l.classList.toggle("obrig", !!config[l.dataset.campo]));
 
@@ -305,7 +356,16 @@ function prepararFormulario() {
     if (donoFixo) { sel.value = atual.usuario; sel.disabled = true; }
     else { sel.disabled = false; if (donosCadastrados.includes(anterior)) sel.value = anterior; }
   }
-  const dat = $("d-data"); if (dat) dat.value = hojeISO();
+  const selCat = $("d-categoria");
+  if (selCat) {
+    const anteriorCat = selCat.value;
+    selCat.replaceChildren(new Option("Sem categoria", ""));
+    categoriasCadastradas.forEach(n => selCat.append(new Option(n, n)));
+    if (categoriasCadastradas.includes(anteriorCat)) selCat.value = anteriorCat;
+  }
+  const blocoRec = $("bloco-recorrente");
+  if (blocoRec) blocoRec.hidden = editandoId !== null;
+  const dat = $("d-data"); if (dat && !dat.value) dat.value = hojeISO();
   const err = $("despesa-erro"); if (err) err.textContent = "";
 
   const ed = editandoId !== null;
@@ -355,7 +415,17 @@ on("form-despesa", "submit", async (e) => {
     valor: Math.round(valor*100)/100, dono: dono || "Sem dono",
     data: $("d-data").value, pagamento: pag,
     motivo: $("d-motivo").value.trim(), notas: $("d-notas").value.trim(),
+    categoria: $("d-categoria")?.value || "",
+    vencimento: $("d-vencimento")?.value || "",
   };
+
+  if (!ed) {
+    const duplicada = despesas.some(d =>
+      d.valor === dados.valor && d.data === dados.data &&
+      (d.motivo||"").toLowerCase() === dados.motivo.toLowerCase() &&
+      d.dono.toLowerCase() === dados.dono.toLowerCase());
+    if (duplicada && !confirm("Já existe uma despesa igual (mesmo valor, data, motivo e dono). Salvar mesmo assim?")) return;
+  }
 
   overlay(true, ed ? "Salvando…" : parc > 1 ? `Salvando ${parc} parcelas…` : "Salvando…");
   try {
@@ -365,13 +435,14 @@ on("form-despesa", "submit", async (e) => {
       const vp  = Math.round(valor/parc*100)/100;
       const ult = Math.round((valor - vp*(parc-1))*100)/100;
       const dts = gerarDatasParcelas(dados.data, parc);
+      const vens = dados.vencimento ? gerarDatasParcelas(dados.vencimento, parc) : dts;
       const mot = dados.motivo || "Despesa";
-      for (let i = 0; i < parc; i++) {
-        overlay(true, `Salvando parcela ${i+1} de ${parc}…`);
-        await apiPOST({ acao: "despesa-adicionar", ...dados, valor: i===parc-1?ult:vp, data: dts[i], motivo: `${mot} (${i+1}/${parc})` });
-      }
+      await apiPOST({ acao: "despesa-adicionar-varias", despesas: dts.map((data, i) => ({
+        ...dados, valor: i===parc-1?ult:vp, data, vencimento: vens[i],
+        motivo: `${mot} (${i+1}/${parc})`,
+      }))});
     } else {
-      await apiPOST({ acao: "despesa-adicionar", ...dados });
+      await apiPOST({ acao: "despesa-adicionar", ...dados, recorrente: !!$("d-recorrente")?.checked });
     }
     await carregarDados();
     editandoId = null;
@@ -398,6 +469,13 @@ on("corpo-tabela", "click", async (e) => {
     $("d-pagamento").value = d.pagamento || "";
     $("d-motivo").value    = d.motivo || "";
     $("d-notas").value     = d.notas || "";
+    if ($("d-categoria")) {
+      if (d.categoria && !categoriasCadastradas.includes(d.categoria)) {
+        $("d-categoria").append(new Option(d.categoria, d.categoria));
+      }
+      $("d-categoria").value = d.categoria || "";
+    }
+    if ($("d-vencimento")) $("d-vencimento").value = d.vencimento || "";
     $("painel-nova").scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
@@ -406,10 +484,12 @@ on("corpo-tabela", "click", async (e) => {
     if (!confirm("Remover esta despesa?")) return;
     overlay(true, "Removendo…");
     try {
-      await apiPOST({ acao: "despesa-remover", id: btnRm.dataset.remover });
-      selecionadas.delete(btnRm.dataset.remover);
-      if (editandoId === btnRm.dataset.remover) { editandoId = null; prepararFormulario(); }
+      const idRemovida = btnRm.dataset.remover;
+      await apiPOST({ acao: "despesa-remover", id: idRemovida });
+      selecionadas.delete(idRemovida);
+      if (editandoId === idRemovida) { editandoId = null; prepararFormulario(); }
       await carregarDados(); renderizar();
+      mostrarDesfazer([idRemovida], "Despesa movida para a lixeira.");
     } catch (err) { alert(err.message || "Erro ao remover."); }
     finally { overlay(false); }
     return;
@@ -453,30 +533,47 @@ on("btn-nao-pagas", "click", () => marcarPagas(false));
 on("btn-apagar-selecionadas", "click", async () => {
   if (selecionadas.size === 0) return;
   const n = selecionadas.size;
-  if (!confirm(`Apagar ${n} despesa${n===1?"":"s"} selecionada${n===1?"":"s"}?\n\nEsta ação não pode ser desfeita.`)) return;
-
+  if (!confirm(`Mover ${n} despesa${n===1?"":"s"} selecionada${n===1?"":"s"} para a lixeira?`)) return;
   const ids = [...selecionadas];
-  overlay(true, `Apagando ${n} despesa${n===1?"":"s"}…`);
-  let removidas = 0;
-  let erros = 0;
+  overlay(true, "Movendo para a lixeira…");
   try {
-    // Remove uma por uma — compatível com qualquer versão do Apps Script
-    for (let i = 0; i < ids.length; i++) {
-      overlay(true, `Apagando ${i+1} de ${ids.length}…`);
-      try {
-        await apiPOST({ acao: "despesa-remover", id: ids[i] });
-        removidas++;
-      } catch { erros++; }
-    }
+    await apiPOST({ acao: "despesa-remover-varios", ids });
     selecionadas.clear();
     await carregarDados();
     renderizar();
-    if (erros > 0) alert(`${removidas} despesa(s) apagada(s). ${erros} não puderam ser removidas.`);
+    mostrarDesfazer(ids, n === 1 ? "Despesa movida para a lixeira." : `${n} despesas movidas para a lixeira.`);
   } catch (err) {
     alert("Erro ao apagar despesas: " + (err.message || "Tente novamente."));
   } finally {
     overlay(false);
   }
+});
+
+// Toast com desfazer (restaura da lixeira)
+let _desfazerIds = [];
+let _desfazerTimer = null;
+function mostrarDesfazer(ids, texto) {
+  _desfazerIds = ids;
+  const toast = $("toast-desfazer");
+  if (!toast) return;
+  $("toast-texto").textContent = texto;
+  toast.hidden = false;
+  clearTimeout(_desfazerTimer);
+  _desfazerTimer = setTimeout(() => { toast.hidden = true; _desfazerIds = []; }, 10000);
+}
+on("btn-desfazer", "click", async () => {
+  if (!_desfazerIds.length) return;
+  const ids = _desfazerIds;
+  _desfazerIds = [];
+  $("toast-desfazer").hidden = true;
+  overlay(true, "Restaurando…");
+  try {
+    await apiPOST({ acao: "despesa-restaurar", ids });
+    await carregarDados();
+    renderizar();
+    if (!$("aba-lixeira").hidden) renderizarLixeira();
+  } catch (err) { alert(err.message || "Erro ao restaurar."); }
+  finally { overlay(false); }
 });
 
 function atualizarBarraSelecao() {
@@ -497,39 +594,43 @@ function atualizarBarraSelecao() {
 // FILTROS
 // ==========================================================================
 function limparFiltros() {
-  ["f-dono","f-pagamento","f-motivo","f-de","f-ate"].forEach(id => { const el = $(id); if (el) el.value = ""; });
+  ["f-dono","f-pagamento","f-categoria","f-motivo","f-de","f-ate"].forEach(id => { const el = $(id); if (el) el.value = ""; });
 }
-["f-dono","f-pagamento","f-motivo","f-de","f-ate"].forEach(id => on(id, "input", renderizar));
+["f-dono","f-pagamento","f-categoria","f-motivo","f-de","f-ate"].forEach(id => on(id, "input", renderizar));
 on("f-limpar", "click", () => { limparFiltros(); renderizar(); });
 
+function despesasPermitidas() {
+  if (pode("ver")) return despesas;
+  const meuId   = atual.id;
+  const meuNome = atual.usuario.toLowerCase();
+  const verIds  = Array.isArray(atual.perm.verUsuarios) ? atual.perm.verUsuarios : [];
+  return despesas.filter(d => {
+    if (d.donoId && d.donoId === meuId) return true;
+    if (d.dono.toLowerCase() === meuNome) return true;
+    if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.includes(meuId)) return true;
+    if (verIds.length) {
+      if (d.donoId && verIds.includes(d.donoId)) return true;
+      const du = usuarios.find(u => u.usuario.toLowerCase() === d.dono.toLowerCase());
+      if (du && verIds.includes(du.id)) return true;
+    }
+    return false;
+  });
+}
 function despesasVisiveis() {
   const pagas = visao === "pagas";
-  let base = despesas;
-  if (!pode("ver")) {
-    const meuId   = atual.id;
-    const meuNome = atual.usuario.toLowerCase();
-    const verIds  = Array.isArray(atual.perm.verUsuarios) ? atual.perm.verUsuarios : [];
-    base = despesas.filter(d => {
-      if (d.dono.toLowerCase() === meuNome) return true;
-      if (Array.isArray(d.compartilhadoCom) && d.compartilhadoCom.includes(meuId)) return true;
-      if (verIds.length) {
-        const du = usuarios.find(u => u.usuario.toLowerCase() === d.dono.toLowerCase());
-        if (du && verIds.includes(du.id)) return true;
-      }
-      return false;
-    });
-  }
-  return base.filter(d => !!d.pago === pagas);
+  return despesasPermitidas().filter(d => !!d.pago === pagas);
 }
 function despesasFiltradas(base) {
   const dono   = $("f-dono")?.value || "";
   const pag    = $("f-pagamento")?.value || "";
+  const cat    = $("f-categoria")?.value || "";
   const motivo = ($("f-motivo")?.value || "").trim().toLowerCase();
   const de     = $("f-de")?.value || "";
   const ate    = $("f-ate")?.value || "";
   return base.filter(d =>
     (!dono   || d.dono === dono) &&
     (!pag    || d.pagamento === pag) &&
+    (!cat    || (d.categoria||"") === cat) &&
     (!motivo || (d.motivo||"").toLowerCase().includes(motivo)) &&
     (!de     || (d.data && d.data >= de)) &&
     (!ate    || (d.data && d.data <= ate))
@@ -578,10 +679,19 @@ function renderizarTabela(lista) {
       cb.setAttribute("aria-label", `Selecionar: ${d.motivo||d.dono}`);
       tc.append(cb); tr.append(tc);
     }
+    const tdVenc = td(formatarData(d.vencimento), "data", "Vencimento");
+    if (!d.pago && d.vencimento) {
+      const hoje = hojeISO();
+      const selo = document.createElement("span");
+      if (d.vencimento < hoje) { selo.className = "badge-vencida"; selo.textContent = "vencida"; tdVenc.append(selo); }
+      else if (d.vencimento <= somarDiasISO(hoje, 7)) { selo.className = "badge-vencendo"; selo.textContent = d.vencimento === hoje ? "hoje" : "em breve"; tdVenc.append(selo); }
+    }
     tr.append(
       td(formatarData(d.data), "data", "Data"),
       td(d.dono, "", "Dono"),
+      td(d.categoria||"—", "", "Categoria"),
       td(d.motivo||"—", "", "Motivo"),
+      tdVenc,
       td(PAGAMENTOS[d.pagamento]||"—", "", "Pagamento"),
       td(d.notas, "notas", "Anotações")
     );
@@ -609,6 +719,20 @@ function renderizarTabela(lista) {
   vz.hidden = lista.length > 0;
   if (lista.length === 0) vz.textContent = pagas ? "Nenhuma despesa paga ainda." : "Nenhuma despesa em aberto.";
 }
+function somarDiasISO(iso, dias) {
+  const [a, m, d] = iso.split("-").map(Number);
+  const dt = new Date(Date.UTC(a, m - 1, d + dias));
+  return dt.toISOString().slice(0, 10);
+}
+function atualizarFiltroCategorias() {
+  const sel = $("f-categoria"); if (!sel) return;
+  const antes = sel.value;
+  const todas = [...new Set([...categoriasCadastradas, ...despesas.map(d => d.categoria).filter(Boolean)])]
+    .sort((a, b) => a.localeCompare(b, "pt-BR"));
+  sel.replaceChildren(new Option("Todas", ""));
+  todas.forEach(n => sel.append(new Option(n, n)));
+  sel.value = todas.includes(antes) ? antes : "";
+}
 function atualizarFiltrosDono(base) {
   const todos  = [...new Set([...donosCadastrados, ...base.map(d=>d.dono)])].sort((a,b)=>a.localeCompare(b,"pt-BR"));
   const sel    = $("f-dono"); if (!sel) return;
@@ -621,6 +745,7 @@ function renderizar() {
   if (!atual) return;
   const base  = despesasVisiveis();
   atualizarFiltrosDono(base);
+  atualizarFiltroCategorias();
   const lista = despesasFiltradas(base);
   ultimaLista = lista;
   const ids   = new Set(lista.map(d=>d.id));
@@ -628,7 +753,148 @@ function renderizar() {
   renderizarResumo(lista, base.length);
   renderizarTabela(lista);
   atualizarBarraSelecao();
+  renderizarResumoMensal();
+  renderizarRecorrentes();
 }
+
+// ==========================================================================
+// RESUMO MENSAL / FATURA / VENCIMENTOS
+// ==========================================================================
+function mesDe(iso) { return (iso || "").slice(0, 7); }
+function somarMesesFront(mes, n) {
+  const [a, m] = mes.split("-").map(Number);
+  const total = a * 12 + (m - 1) + n;
+  return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
+}
+function faturaDe(d) { return mesDe(d.vencimento || d.data); }
+function renderizarResumoMensal() {
+  const caixa = $("mes-atual-rotulo"); if (!caixa || !atual) return;
+  if (!mesResumo) mesResumo = mesDe(hojeISO());
+  const [ano, mes] = mesResumo.split("-").map(Number);
+  caixa.textContent = new Date(ano, mes - 1, 1)
+    .toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const permitidas = despesasPermitidas();
+  const doMes = permitidas.filter(d => mesDe(d.data) === mesResumo);
+  const total = doMes.reduce((s, d) => s + d.valor, 0);
+  const mesAnterior = somarMesesFront(mesResumo, -1);
+  const totalAnterior = permitidas
+    .filter(d => mesDe(d.data) === mesAnterior)
+    .reduce((s, d) => s + d.valor, 0);
+  $("mensal-total").textContent = moeda.format(total);
+  $("mensal-variacao").textContent = totalAnterior > 0
+    ? `${total >= totalAnterior ? "▲" : "▼"} ${Math.abs(Math.round((total / totalAnterior - 1) * 100))}% vs. mês anterior`
+    : "sem dados do mês anterior";
+  const fatura = permitidas
+    .filter(d => d.pagamento === "credito" && !d.pago && faturaDe(d) === mesResumo)
+    .reduce((s, d) => s + d.valor, 0);
+  $("mensal-fatura").textContent = moeda.format(fatura);
+  const hoje = hojeISO();
+  const em7 = somarDiasISO(hoje, 7);
+  const vencendo = permitidas.filter(d => !d.pago && d.vencimento && d.vencimento >= hoje && d.vencimento <= em7);
+  const vencidas = permitidas.filter(d => !d.pago && d.vencimento && d.vencimento < hoje);
+  $("mensal-vencendo").textContent = moeda.format(vencendo.reduce((s, d) => s + d.valor, 0));
+  $("mensal-vencendo-info").textContent = vencendo.length ? `${vencendo.length} despesa(s)` : "nada vencendo";
+  $("mensal-vencidas").textContent = moeda.format(vencidas.reduce((s, d) => s + d.valor, 0));
+  $("mensal-vencidas-info").textContent = vencidas.length ? `${vencidas.length} despesa(s) em atraso` : "nenhuma em atraso";
+  const porCategoria = {};
+  doMes.forEach(d => { const c = d.categoria || "Sem categoria"; porCategoria[c] = (porCategoria[c] || 0) + d.valor; });
+  const linhas = Object.entries(porCategoria).sort((a, b) => b[1] - a[1]);
+  const maior = linhas[0]?.[1] || 0;
+  $("lista-categorias").replaceChildren(...linhas.map(([categoria, soma]) => {
+    const li = document.createElement("li"); li.className = "dono-linha";
+    const nm = document.createElement("span"); nm.className = "dono-nome"; nm.textContent = categoria; nm.title = categoria;
+    const br = document.createElement("div"); br.className = "barra";
+    const sp = document.createElement("span"); sp.style.width = (maior ? soma / maior * 100 : 0) + "%"; br.append(sp);
+    const vl = document.createElement("span"); vl.className = "dono-valor"; vl.textContent = moeda.format(soma);
+    li.append(nm, br, vl); return li;
+  }));
+}
+on("mes-anterior", "click", () => { mesResumo = somarMesesFront(mesResumo || mesDe(hojeISO()), -1); renderizarResumoMensal(); });
+on("mes-seguinte", "click", () => { mesResumo = somarMesesFront(mesResumo || mesDe(hojeISO()), 1); renderizarResumoMensal(); });
+
+// ==========================================================================
+// RECORRENTES E LIXEIRA
+// ==========================================================================
+function renderizarRecorrentes() {
+  const secao = $("secao-recorrentes"); if (!secao) return;
+  secao.hidden = recorrentes.length === 0;
+  if (!recorrentes.length) return;
+  $("lista-recorrentes").replaceChildren(...recorrentes.map(r => {
+    const li = document.createElement("li"); li.className = "recorrente-item";
+    const info = document.createElement("span"); info.className = "recorrente-info";
+    info.textContent = `${r.motivo || "Despesa"} · ${moeda.format(r.valor)} · dia ${r.diaVencimento}${r.ativa ? "" : " (pausada)"}`;
+    const btnPausar = document.createElement("button");
+    btnPausar.type = "button"; btnPausar.className = "btn-editar";
+    btnPausar.textContent = r.ativa ? "Pausar" : "Ativar";
+    btnPausar.dataset.recorrenteAlternar = r.id;
+    btnPausar.dataset.ativa = r.ativa ? "0" : "1";
+    const btnExcluir = document.createElement("button");
+    btnExcluir.type = "button"; btnExcluir.className = "btn-remover";
+    btnExcluir.textContent = "Excluir";
+    btnExcluir.dataset.recorrenteRemover = r.id;
+    li.append(info, btnPausar, btnExcluir);
+    return li;
+  }));
+}
+on("lista-recorrentes", "click", async (e) => {
+  const btnAlt = e.target.closest("[data-recorrente-alternar]");
+  const btnRem = e.target.closest("[data-recorrente-remover]");
+  try {
+    if (btnAlt) {
+      overlay(true, "Salvando…");
+      await apiPOST({ acao: "recorrente-alternar", id: btnAlt.dataset.recorrenteAlternar, ativa: btnAlt.dataset.ativa === "1" });
+    } else if (btnRem) {
+      if (!confirm("Excluir esta despesa recorrente? As despesas já geradas continuam.")) return;
+      overlay(true, "Excluindo…");
+      await apiPOST({ acao: "recorrente-remover", id: btnRem.dataset.recorrenteRemover });
+    } else return;
+    await carregarDados();
+    renderizar();
+  } catch (err) { alert(err.message || "Erro."); }
+  finally { overlay(false); }
+});
+
+function renderizarLixeira() {
+  const lista = $("lista-lixeira"); if (!lista) return;
+  const ordenadas = [...lixeira].sort((a, b) => (b.excluidaEm || "").localeCompare(a.excluidaEm || ""));
+  $("lixeira-vazia").hidden = ordenadas.length > 0;
+  lista.replaceChildren(...ordenadas.map(d => {
+    const li = document.createElement("li"); li.className = "lixeira-item";
+    const info = document.createElement("span"); info.className = "lixeira-info";
+    const dias = d.excluidaEm
+      ? Math.max(0, 30 - Math.floor((Date.now() - new Date(d.excluidaEm).getTime()) / 86400000))
+      : 30;
+    info.textContent = `${d.motivo || "Despesa"} · ${moeda.format(d.valor)} · ${d.dono} · apaga de vez em ${dias} dia(s)`;
+    const btnRestaurar = document.createElement("button");
+    btnRestaurar.type = "button"; btnRestaurar.className = "btn-editar";
+    btnRestaurar.textContent = "Restaurar";
+    btnRestaurar.dataset.restaurar = d.id;
+    const btnExcluir = document.createElement("button");
+    btnExcluir.type = "button"; btnExcluir.className = "btn-remover";
+    btnExcluir.textContent = "Excluir de vez";
+    btnExcluir.dataset.excluirDefinitivo = d.id;
+    li.append(info, btnRestaurar, btnExcluir);
+    return li;
+  }));
+}
+on("lista-lixeira", "click", async (e) => {
+  const btnRes = e.target.closest("[data-restaurar]");
+  const btnExc = e.target.closest("[data-excluir-definitivo]");
+  try {
+    if (btnRes) {
+      overlay(true, "Restaurando…");
+      await apiPOST({ acao: "despesa-restaurar", ids: [btnRes.dataset.restaurar] });
+    } else if (btnExc) {
+      if (!confirm("Excluir de vez? Não dá para desfazer.")) return;
+      overlay(true, "Excluindo…");
+      await apiPOST({ acao: "despesa-excluir-definitivo", id: btnExc.dataset.excluirDefinitivo });
+    } else return;
+    await carregarDados();
+    renderizar();
+    renderizarLixeira();
+  } catch (err) { alert(err.message || "Erro."); }
+  finally { overlay(false); }
+});
 
 // ==========================================================================
 // MODAL DE COMPARTILHAMENTO
@@ -656,12 +922,18 @@ function abrirModalCompartilhar(d) {
     }));
   }
   $("modal-compartilhar").hidden = false;
+  $("modal-cancelar")?.focus();
 }
 function fecharModal() {
   const m = $("modal-compartilhar"); if (m) m.hidden = true;
   _modalDespesaId = null; _modalSelecionados = new Set();
 }
 on("modal-cancelar",    "click", fecharModal);
+document.addEventListener("keydown", (e) => {
+  if (e.key !== "Escape") return;
+  if (!$("modal-compartilhar").hidden) fecharModal();
+  if (!$("modal-permissoes").hidden) fecharModalPermissoes();
+});
 on("modal-compartilhar","click", e => { if (e.target === $("modal-compartilhar")) fecharModal(); });
 on("modal-salvar", "click", async () => {
   if (!_modalDespesaId) return;
@@ -686,8 +958,7 @@ function renderizarConfig() {
     cb.addEventListener("change", async () => {
       config[campo] = cb.checked;
       try {
-        const uid = localStorage.getItem(CHAVE_UID)||"";
-        const res = await apiPOST({ acao:"config-salvar", uid, config });
+        const res = await apiPOST({ acao:"config-salvar", config });
         config = { ...OBRIG_PADRAO, ...res.config, valor:true };
         donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : donosCadastrados;
       } catch { cb.checked = !cb.checked; config[campo] = cb.checked; }
@@ -697,8 +968,9 @@ function renderizarConfig() {
     return lbl;
   }));
 
-  // Donos cadastrados
+  // Donos e categorias cadastrados
   renderizarListaDonos();
+  renderizarListaCategorias();
 
   // Lista de usuários em cards
   const lista = $("lista-usuarios-config"); if (!lista) return;
@@ -715,7 +987,7 @@ function renderizarConfig() {
     const eu = u.id === atual.id;
     const li = document.createElement("li");
     li.className = "usuario-card" + (eu ? " usuario-card-eu" : "");
-    li.title = eu ? "Você" : "Clique duplo para editar permissões";
+    li.title = eu ? "Você" : "Editar usuário";
 
     // Avatar inicial
     const av = document.createElement("span");
@@ -751,6 +1023,10 @@ function renderizarConfig() {
     // Ações
     const acoes = document.createElement("div"); acoes.className = "usuario-acoes";
     if (!eu) {
+      const btnEd = document.createElement("button");
+      btnEd.type = "button"; btnEd.className = "btn-editar"; btnEd.textContent = "Editar";
+      btnEd.addEventListener("click", (e) => { e.stopPropagation(); abrirModalPermissoes(u); });
+      acoes.append(btnEd);
       const btnExc = document.createElement("button");
       btnExc.type = "button"; btnExc.className = "btn-remover"; btnExc.textContent = "Excluir";
       btnExc.addEventListener("click", async (e) => {
@@ -759,7 +1035,7 @@ function renderizarConfig() {
         overlay(true,"Excluindo usuário…");
         try {
           await apiPOST({ acao:"usuario-remover", id:u.id });
-          const res = await apiGET({ acao:"dados", uid:atual.id });
+          const res = await apiPOST({ acao:"dados" });
           if (res.usuarios) usuarios=res.usuarios;
           renderizarConfig();
         } catch (err) { alert(err.message||"Erro ao excluir."); }
@@ -815,6 +1091,7 @@ function abrirModalPermissoes(u) {
 
   atualizarSecaoVerUsuarios();
   const m = $("modal-permissoes"); if (m) m.hidden = false;
+  $("modal-perm-novo-nome")?.focus();
 }
 
 function atualizarSecaoVerUsuarios() {
@@ -882,10 +1159,11 @@ on("modal-perm-salvar", "click", async () => {
 // Donos
 async function salvarDonos() {
   config.donos = donosCadastrados;
-  const uid = localStorage.getItem(CHAVE_UID)||"";
-  const res = await apiPOST({ acao:"config-salvar", uid, config });
+  config.categorias = categoriasCadastradas;
+  const res = await apiPOST({ acao:"config-salvar", config });
   config = { ...OBRIG_PADRAO, ...res.config, valor:true };
   donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : donosCadastrados;
+  categoriasCadastradas = Array.isArray(res.config?.categorias) ? res.config.categorias : categoriasCadastradas;
   prepararFormulario(); renderizarListaDonos();
 }
 function renderizarListaDonos() {
@@ -908,6 +1186,53 @@ function renderizarListaDonos() {
     li.append(sp,bt); return li;
   }));
 }
+async function salvarCategorias() {
+  config.categorias = categoriasCadastradas;
+  config.donos = donosCadastrados;
+  const res = await apiPOST({ acao:"config-salvar", config });
+  config = { ...OBRIG_PADRAO, ...res.config, valor:true };
+  categoriasCadastradas = Array.isArray(res.config?.categorias) ? res.config.categorias : categoriasCadastradas;
+  donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : donosCadastrados;
+  prepararFormulario(); renderizarListaCategorias();
+}
+function renderizarListaCategorias() {
+  const lst = $("lista-categorias-config"); if (!lst) return;
+  if (!categoriasCadastradas.length) {
+    lst.replaceChildren(Object.assign(document.createElement("p"),{className:"dica",textContent:"Nenhuma categoria cadastrada ainda."}));
+    return;
+  }
+  lst.replaceChildren(...categoriasCadastradas.map(nome => {
+    const li = document.createElement("li"); li.className="dono-config-item";
+    const sp = document.createElement("span"); sp.textContent=nome;
+    const bt = document.createElement("button"); bt.type="button"; bt.className="btn-remover-dono"; bt.title=`Remover ${nome}`; bt.textContent="✕";
+    bt.addEventListener("click", async () => {
+      if (!confirm(`Remover "${nome}" da lista? As despesas com essa categoria continuam como estão.`)) return;
+      overlay(true,"Removendo categoria…");
+      try { categoriasCadastradas=categoriasCadastradas.filter(c=>c!==nome); await salvarCategorias(); }
+      catch (err) { alert(err.message||"Erro ao remover categoria."); }
+      finally { overlay(false); }
+    });
+    li.append(sp,bt); return li;
+  }));
+}
+on("form-categoria","submit", async e => {
+  e.preventDefault();
+  const nome = $("nova-categoria")?.value.trim(); if (!nome) return;
+  const err  = $("categoria-erro"); if (err) err.textContent="";
+  if (categoriasCadastradas.some(c=>c.toLowerCase()===nome.toLowerCase())) {
+    if (err) err.textContent="Já existe uma categoria com esse nome."; return;
+  }
+  overlay(true,"Salvando categoria…");
+  try {
+    categoriasCadastradas=[...categoriasCadastradas,nome].sort((a,b)=>a.localeCompare(b,"pt-BR"));
+    await salvarCategorias();
+    if ($("nova-categoria")) $("nova-categoria").value="";
+  } catch (er) {
+    categoriasCadastradas=categoriasCadastradas.filter(c=>c!==nome);
+    if (err) err.textContent="Erro ao salvar: "+(er.message||"Tente novamente.");
+  } finally { overlay(false); }
+});
+
 on("form-dono","submit", async e => {
   e.preventDefault();
   const nome = $("novo-dono")?.value.trim(); if (!nome) return;
@@ -944,7 +1269,7 @@ on("form-usuario","submit", async e => {
       remover:   $("u-remover")?.checked,
       admin:     $("u-admin")?.checked,
     }});
-    const res = await apiGET({ acao:"dados", uid:atual.id });
+    const res = await apiPOST({ acao:"dados" });
     if (res.usuarios) usuarios=res.usuarios;
     e.target.reset();
     const ui = $("u-adicionar"); if (ui) ui.checked=true;
@@ -954,10 +1279,7 @@ on("form-usuario","submit", async e => {
 });
 
 // Alterar URL nas configurações
-on("btn-alterar-url","click", () => {
-  $("tela-url").hidden=false;
-  $("tela-app").hidden=true;
-});
+on("btn-alterar-url","click", mostrarTelaUrl);
 
 // ==========================================================================
 // BACKUP
@@ -966,7 +1288,7 @@ on("btn-exportar","click", async () => {
   if (!pode("admin")) return;
   overlay(true,"Exportando backup…");
   try {
-    const dados = await apiGET({ acao:"backup" });
+    const dados = await apiPOST({ acao:"backup" });
     const blob  = new Blob([JSON.stringify({...dados, versao:1, exportadoEm:new Date().toISOString()},null,2)],{type:"application/json"});
     const a     = document.createElement("a"); a.href=URL.createObjectURL(blob);
     a.download=`backup-${hojeISO()}.json`; document.body.append(a); a.click(); a.remove();
@@ -985,7 +1307,10 @@ on("arquivo-backup","change", async e => {
   overlay(true,"Importando backup…");
   try {
     await apiPOST({ acao:"importar", ...dados });
-    localStorage.removeItem(CHAVE_UID);
+    localStorage.removeItem(CHAVE_TOKEN);
+    localStorage.removeItem("fin_uid");
+    atual = null;
+    planilhaTemUsuarios = true;
     overlay(false);
     mostrarLogin(false);
     $("login-dica").textContent="Backup importado. Faça login para continuar.";
@@ -996,6 +1321,8 @@ on("arquivo-backup","change", async e => {
 // INICIALIZAÇÃO
 // ==========================================================================
 (async function iniciar() {
+  localStorage.removeItem("fin_uid"); // chave antiga, substituída pelo token
+  if (!SHEETS_URL) { mostrarTelaUrl(); return; }
   $("tela-carregando").hidden = false;
   $("tela-login").hidden      = true;
   $("tela-url").hidden        = true;
@@ -1009,34 +1336,30 @@ on("arquivo-backup","change", async e => {
     const status = await apiGET({ acao:"status" });
     planilhaTemUsuarios = !!status.temUsuarios;
     $("tela-carregando").hidden = true;
-    const uid = localStorage.getItem(CHAVE_UID);
-    if (uid && status.temUsuarios) {
+    if (localStorage.getItem(CHAVE_TOKEN) && status.temUsuarios) {
       try {
-        const res = await apiGET({ acao:"dados", uid });
-        despesas = (res.despesas||[]).map(d=>({
-          ...d, data:normalizarData(d.data), pagoEm:normalizarData(d.pagoEm),
-          compartilhadoCom:Array.isArray(d.compartilhadoCom)?d.compartilhadoCom:[],
-        }));
-        config = { ...OBRIG_PADRAO, ...(res.config||{}), valor:true };
-        donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : [];
-        if (res.usuarios) usuarios=res.usuarios;
+        const res = await apiPOST({ acao:"dados" });
+        aplicarDados(res);
         atual = res.usuario;
         $("tela-login").hidden=true; $("tela-app").hidden=false;
         $("usuario-logado").textContent=atual.usuario;
         atualizarVisibilidadeAbas();
         trocarAba(primeiraAbaPermitida());
         prepararFormulario(); renderizar(); return;
-      } catch { localStorage.removeItem(CHAVE_UID); }
+      } catch { localStorage.removeItem(CHAVE_TOKEN); }
     }
     mostrarLogin(!status.temUsuarios);
   } catch (err) {
-    $("tela-carregando").hidden = true;
     planilhaTemUsuarios = false;
     const ab = err?.name === "AbortError";
-    if (msgEl) msgEl.textContent = ab ? "⏱ Tempo limite. Verifique sua conexão." : "⚠️ Não foi possível conectar ao Google Sheets.";
+    if (msgEl) msgEl.textContent = ab ? "⏱ Tempo limite. Verifique sua conexão." : "⚠️ Não foi possível conectar ao Google Sheets. Confira a URL configurada.";
     if (btnEl) btnEl.hidden = false;
     $("tela-carregando").hidden = false;
   }
 })();
 
 on("btn-tentar-novamente","click", () => location.reload());
+
+if ("serviceWorker" in navigator && /^https?:$/.test(location.protocol)) {
+  navigator.serviceWorker.register("sw.js").catch(() => { /* PWA opcional */ });
+}

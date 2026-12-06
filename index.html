@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Controle de Despesas</title>
   <link rel="stylesheet" href="style.css">
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="theme-color" content="#14493c">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
 
@@ -21,14 +25,14 @@
   <main id="tela-url" class="login" hidden>
     <form id="form-url" class="login-caixa" autocomplete="off">
       <h1>Conectar ao Google Sheets</h1>
-      <p class="dica">Cole abaixo a URL gerada ao publicar o script na sua planilha Google.<br>Consulte o arquivo <strong>COMO-CONFIGURAR.md</strong> para o passo a passo.</p>
+      <p class="dica">Cole abaixo a URL gerada ao publicar o script na sua planilha Google. Ela fica salva só neste navegador.<br>Consulte o arquivo <strong>COMO-CONFIGURAR.md</strong> para o passo a passo.</p>
 
       <label for="url-atual">URL do Web App (Apps Script)</label>
       <input id="url-atual" type="url" placeholder="https://script.google.com/macros/s/..." required>
 
       <p id="url-erro" class="erro" role="alert"></p>
       <button type="submit" class="botao">Salvar e conectar</button>
-      <button type="button" id="btn-url-pular" class="botao-sec bloco espaco">Usar sem Google Sheets (dados locais)</button>
+      <button type="button" id="btn-url-pular" class="botao-sec bloco espaco" hidden>Voltar</button>
     </form>
   </main>
 
@@ -42,7 +46,7 @@
       <input id="login-usuario" type="text" required autocomplete="username">
 
       <label for="login-senha">Senha</label>
-      <input id="login-senha" type="password" required minlength="4" autocomplete="current-password">
+      <input id="login-senha" type="password" required autocomplete="current-password">
 
       <p id="login-erro" class="erro" role="alert"></p>
       <button type="submit" id="login-botao" class="botao">Entrar</button>
@@ -63,6 +67,7 @@
       <nav class="abas" aria-label="Seções">
         <button type="button" class="aba ativa" data-aba="despesas">Despesas</button>
         <button type="button" class="aba" data-aba="pagas">Pagas</button>
+        <button type="button" class="aba" data-aba="lixeira" id="aba-lixeira-btn" hidden>Lixeira</button>
         <button type="button" class="aba" data-aba="config" id="aba-config-btn" hidden>Configurações</button>
       </nav>
       <div class="topo-direita">
@@ -82,6 +87,24 @@
           <p id="total-info" class="dica"></p>
         </div>
         <ul id="lista-donos" class="donos"></ul>
+      </section>
+
+      <section class="painel resumo-mensal" aria-labelledby="t-mensal">
+        <div class="mensal-topo">
+          <h2 id="t-mensal">Resumo do mês</h2>
+          <div class="mensal-nav">
+            <button type="button" class="botao-sec" id="mes-anterior" aria-label="Mês anterior">‹</button>
+            <strong id="mes-atual-rotulo"></strong>
+            <button type="button" class="botao-sec" id="mes-seguinte" aria-label="Mês seguinte">›</button>
+          </div>
+        </div>
+        <div class="mensal-numeros">
+          <div><span class="mensal-rotulo">Total do mês</span><strong id="mensal-total">R$ 0,00</strong><span class="dica" id="mensal-variacao"></span></div>
+          <div><span class="mensal-rotulo">Fatura do cartão</span><strong id="mensal-fatura">R$ 0,00</strong><span class="dica">crédito em aberto no mês</span></div>
+          <div><span class="mensal-rotulo">Vencendo em 7 dias</span><strong id="mensal-vencendo">R$ 0,00</strong><span class="dica" id="mensal-vencendo-info"></span></div>
+          <div><span class="mensal-rotulo">Vencidas</span><strong id="mensal-vencidas">R$ 0,00</strong><span class="dica" id="mensal-vencidas-info"></span></div>
+        </div>
+        <ul id="lista-categorias" class="donos mensal-categorias"></ul>
       </section>
 
       <div class="colunas" id="colunas">
@@ -130,16 +153,34 @@
               <p id="parcela-preview" class="dica parcela-preview"></p>
             </div>
 
+            <label for="d-categoria" data-campo="categoria">Categoria</label>
+            <select id="d-categoria">
+              <option value="">Sem categoria</option>
+            </select>
+
+            <label for="d-vencimento" data-campo="vencimento">Vencimento</label>
+            <input id="d-vencimento" type="date">
+
             <label for="d-motivo" data-campo="motivo">Motivo</label>
             <input id="d-motivo" type="text">
 
             <label for="d-notas" data-campo="notas">Anotações</label>
             <textarea id="d-notas" rows="3"></textarea>
 
+            <div class="checks" id="bloco-recorrente">
+              <label><input type="checkbox" id="d-recorrente"> Repetir todo mês (despesa recorrente)</label>
+            </div>
+
             <p id="despesa-erro" class="erro" role="alert"></p>
             <button type="submit" id="btn-salvar" class="botao">Adicionar despesa</button>
             <button type="button" id="btn-cancelar-edicao" class="botao-sec bloco espaco" hidden>Cancelar edição</button>
           </form>
+
+          <div id="secao-recorrentes" hidden>
+            <h2 class="subtitulo">Recorrentes</h2>
+            <p class="dica">Geradas automaticamente todo mês ao abrir o sistema.</p>
+            <ul id="lista-recorrentes" class="lista-recorrentes"></ul>
+          </div>
         </section>
 
         <section class="painel" aria-labelledby="t-lista">
@@ -160,6 +201,10 @@
                 <option value="dinheiro">Dinheiro</option>
                 <option value="depois">Pagar depois</option>
               </select>
+            </div>
+            <div>
+              <label for="f-categoria">Categoria</label>
+              <select id="f-categoria"><option value="">Todas</option></select>
             </div>
             <div>
               <label for="f-motivo">Motivo</label>
@@ -191,7 +236,9 @@
                   <th class="col-sel" id="th-sel"><span class="so-leitor">Selecionar</span></th>
                   <th>Data</th>
                   <th>Dono</th>
+                  <th>Categoria</th>
                   <th>Motivo</th>
+                  <th>Vencimento</th>
                   <th>Pagamento</th>
                   <th>Anotações</th>
                   <th id="th-pago-em" hidden>Pago em</th>
@@ -205,6 +252,16 @@
           <p id="vazio" class="vazio" hidden></p>
         </section>
       </div>
+    </main>
+
+    <!-- ABA LIXEIRA -->
+    <main id="aba-lixeira" class="layout" hidden>
+      <section class="painel" aria-labelledby="t-lixeira">
+        <h2 id="t-lixeira">Lixeira</h2>
+        <p class="dica">Despesas excluídas ficam aqui por 30 dias. Depois disso, são apagadas de vez.</p>
+        <ul id="lista-lixeira" class="lista-lixeira"></ul>
+        <p id="lixeira-vazia" class="vazio" hidden>Nada na lixeira.</p>
+      </section>
     </main>
 
     <!-- ABA CONFIGURAÇÕES -->
@@ -224,6 +281,17 @@
               <button type="submit" class="botao inline">Adicionar</button>
             </div>
             <p id="dono-erro" class="erro" role="alert"></p>
+          </form>
+
+          <h2 class="subtitulo">Categorias</h2>
+          <p class="dica">Aparecem para seleção no campo "Categoria" e no resumo mensal.</p>
+          <ul id="lista-categorias-config" class="lista-donos-config"></ul>
+          <form id="form-categoria" class="form-dono" autocomplete="off">
+            <div class="form-dono-linha">
+              <input id="nova-categoria" type="text" placeholder="Nome da categoria" required maxlength="40">
+              <button type="submit" class="botao inline">Adicionar</button>
+            </div>
+            <p id="categoria-erro" class="erro" role="alert"></p>
           </form>
 
           <h2 class="subtitulo">Backup e outros aparelhos</h2>
@@ -256,7 +324,7 @@
             </div>
             <div>
               <label for="u-senha">Senha</label>
-              <input id="u-senha" type="password" required minlength="4" autocomplete="new-password">
+              <input id="u-senha" type="password" required minlength="8" autocomplete="new-password">
             </div>
             <div class="checks linha-checks">
               <label><input type="checkbox" id="u-ver"> Ver despesas de todos</label>
@@ -294,7 +362,7 @@
         <label class="modal-perm-field-label" for="modal-perm-novo-nome">Novo nome de login</label>
         <input id="modal-perm-novo-nome" type="text" placeholder="Deixe em branco para não alterar" maxlength="40" autocomplete="off">
         <label class="modal-perm-field-label" for="modal-perm-nova-senha">Nova senha</label>
-        <input id="modal-perm-nova-senha" type="password" placeholder="Deixe em branco para não alterar" minlength="4" autocomplete="new-password">
+        <input id="modal-perm-nova-senha" type="password" placeholder="Deixe em branco para não alterar (mín. 8 caracteres)" minlength="8" autocomplete="new-password">
       </div>
 
       <p class="subtitulo-perm" style="margin-top:16px">Permissões</p>
@@ -325,6 +393,11 @@
         <button type="button" id="modal-salvar" class="botao inline">Salvar</button>
       </div>
     </div>
+  </div>
+
+  <div id="toast-desfazer" class="toast" hidden>
+    <span id="toast-texto"></span>
+    <button type="button" id="btn-desfazer" class="botao inline">Desfazer</button>
   </div>
 
   <script src="script.js"></script>

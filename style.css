@@ -831,3 +831,48 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
   color: var(--suave);
   margin: 0;
 }
+
+/* ============================================================
+   Resumo mensal, vencimentos, recorrentes, lixeira e toast
+   ============================================================ */
+.resumo-mensal { margin-bottom: 20px; }
+.mensal-topo { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; }
+.mensal-topo h2 { margin-bottom: 0; }
+.mensal-nav { display: flex; align-items: center; gap: 10px; }
+.mensal-nav .botao-sec { min-height: 36px; padding: 4px 14px; font-size: 1.1rem; }
+.mensal-nav strong { text-transform: capitalize; min-width: 150px; text-align: center; }
+.mensal-numeros {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px; margin: 16px 0;
+}
+.mensal-numeros > div { display: flex; flex-direction: column; gap: 2px; }
+.mensal-rotulo { font-size: .78rem; font-weight: 700; color: var(--suave); text-transform: uppercase; letter-spacing: .04em; }
+.mensal-numeros strong { font-family: var(--serif); font-size: 1.35rem; color: var(--verde); }
+.mensal-categorias { margin-top: 4px; }
+
+.badge-vencida, .badge-vencendo {
+  display: inline-block; font-size: .7rem; font-weight: 700;
+  padding: 1px 7px; border-radius: 20px; margin-left: 6px; white-space: nowrap;
+}
+.badge-vencida { background: color-mix(in srgb, var(--vermelho) 15%, transparent); color: var(--vermelho); }
+.badge-vencendo { background: color-mix(in srgb, #d97706 18%, transparent); color: #b45309; }
+[data-tema="escuro"] .badge-vencendo { color: #fbbf24; }
+
+.lista-recorrentes, .lista-lixeira { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.recorrente-item, .lixeira-item {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 10px 12px; border: 1.5px solid var(--linha); border-radius: var(--raio);
+  background: var(--verde-claro);
+}
+.recorrente-info, .lixeira-info { flex: 1; min-width: 180px; font-size: .9rem; }
+
+.toast {
+  position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%);
+  z-index: 1000; display: flex; align-items: center; gap: 14px;
+  background: var(--verde-escuro); color: #fff;
+  padding: 12px 18px; border-radius: var(--raio); box-shadow: var(--sombra-lg);
+  max-width: calc(100vw - 32px);
+}
+.toast .botao { background: #fff; color: var(--verde-escuro); border-color: #fff; }
+
+.usuario-card .usuario-info::after { content: none; }
