@@ -59,6 +59,7 @@ body {
   line-height: 1.5;
   transition: background .25s, color .25s;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 h1, h2 { margin: 0; font-family: var(--serif); font-weight: 600; }
@@ -80,6 +81,8 @@ label.obrig::after { content: " *"; color: var(--vermelho); }
 
 input, select, textarea {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: 16px;
   color: var(--tinta);
@@ -239,13 +242,14 @@ textarea { resize: vertical; min-height: 80px; }
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 20px;
-  padding: 12px 20px;
+  padding: 12px max(20px, calc((100% - 1440px) / 2 + 20px));
   background: var(--verde-escuro);
   color: #fff;
   box-shadow: 0 2px 8px rgba(0,0,0,.2);
 }
 .topo h1 { font-size: 1.15rem; flex: 1; white-space: nowrap; }
-.abas { display: flex; gap: 2px; }
+.abas { display: flex; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.abas::-webkit-scrollbar { display: none; }
 .aba {
   font: inherit; font-size: .9rem; font-weight: 500;
   cursor: pointer; color: #ffffffaa;
@@ -254,6 +258,8 @@ textarea { resize: vertical; min-height: 80px; }
   border-bottom: 3px solid transparent;
   padding: 8px 12px;
   min-height: 40px;
+  flex: 0 0 auto;
+  white-space: nowrap;
   border-radius: var(--raio) var(--raio) 0 0;
   transition: color .15s;
   -webkit-tap-highlight-color: transparent;
@@ -275,12 +281,12 @@ textarea { resize: vertical; min-height: 80px; }
 /* ============================================================
    Layout principal
    ============================================================ */
-.layout { max-width: 1240px; margin: 0 auto; padding: 20px; }
+.layout { width: 100%; max-width: 1440px; margin: 0 auto; padding: clamp(12px, 2vw, 24px); }
 
 /* Resumo */
 .resumo {
   display: grid;
-  grid-template-columns: minmax(180px, 220px) 1fr;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
   gap: 24px;
   background: var(--papel);
   border: 1px solid var(--linha);
@@ -297,16 +303,16 @@ textarea { resize: vertical; min-height: 80px; }
   color: var(--verde);
 }
 .donos { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; align-content: center; }
-.dono-linha { display: grid; grid-template-columns: 130px 1fr 110px; gap: 10px; align-items: center; }
+.dono-linha { display: grid; grid-template-columns: minmax(90px, 170px) minmax(0, 1fr) minmax(90px, auto); gap: 10px; align-items: center; }
 .dono-nome { font-weight: 600; font-size: .9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .barra { height: 8px; background: var(--linha); border-radius: 99px; overflow: hidden; }
 .barra > span { display: block; height: 100%; background: var(--verde); border-radius: 99px; transition: width .3s; }
-.dono-valor { text-align: right; font-size: .9rem; font-variant-numeric: tabular-nums; color: var(--verde); font-weight: 600; }
+.dono-valor { text-align: right; font-size: .9rem; font-variant-numeric: tabular-nums; color: var(--verde); font-weight: 600; overflow-wrap: anywhere; }
 
 /* Painéis */
-.colunas { display: grid; grid-template-columns: 300px 1fr; gap: 20px; align-items: start; }
+.colunas { display: grid; grid-template-columns: minmax(280px, 340px) minmax(0, 1fr); gap: 20px; align-items: start; }
 .colunas.sem-form { grid-template-columns: 1fr; }
-.config-colunas { grid-template-columns: 280px 1fr; }
+.config-colunas { grid-template-columns: minmax(280px, 420px) minmax(0, 1fr); }
 .painel {
   background: var(--papel);
   border: 1px solid var(--linha);
@@ -321,7 +327,7 @@ textarea { resize: vertical; min-height: 80px; }
    ============================================================ */
 .filtros {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(130px, 100%), 1fr));
   gap: 10px; align-items: end; margin-bottom: 16px;
 }
 .filtros label { margin-top: 0; }
@@ -345,8 +351,8 @@ tr.selecionada { background: var(--verde-claro); }
 /* ============================================================
    Tabela
    ============================================================ */
-.tabela-rolagem { overflow-x: auto; -webkit-overflow-scrolling: touch; }
-table { width: 100%; border-collapse: collapse; }
+.tabela-rolagem { overflow-x: auto; max-width: 100%; -webkit-overflow-scrolling: touch; }
+table { width: 100%; min-width: 720px; border-collapse: collapse; }
 th, td {
   text-align: left; padding: 10px 8px;
   border-bottom: 1px solid var(--linha);
@@ -425,10 +431,11 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 .form-dono { margin-top: 4px; }
 .form-dono-linha {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: flex-end;
 }
-.form-dono-linha input { flex: 1; margin-top: 0; }
+.form-dono-linha input, .form-dono-linha select { flex: 1 1 140px; min-width: 0; margin-top: 0; }
 .form-dono-linha .botao { margin-top: 0; width: auto; white-space: nowrap; }
 
 /* Bloco de parcelas */
@@ -462,6 +469,8 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
    ============================================================ */
 @media (max-width: 640px) {
   .layout  { padding: 12px 12px 80px; }
+  .mensal-numeros { grid-template-columns: 1fr 1fr; gap: 12px; }
+  .acoes-backup .botao-sec { flex: 1 1 140px; }
   .painel  { padding: 16px 14px; }
   .resumo  { padding: 16px 14px; gap: 12px; margin-bottom: 14px; }
 
@@ -469,7 +478,7 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
   .topo { padding: 10px 14px; gap: 6px 10px; }
   .topo h1 { font-size: 1rem; }
   .abas { order: 3; flex: 1 0 100%; border-top: 1px solid #ffffff22; padding-top: 6px; }
-  .aba { flex: 1; text-align: center; font-size: .82rem; padding: 6px 8px; min-height: 36px; }
+  .aba { flex: 0 0 auto; text-align: center; font-size: .85rem; padding: 6px 10px; min-height: 36px; }
   #usuario-logado { max-width: 80px; font-size: .8rem; }
   .topo .botao-sec { padding: 5px 9px; font-size: .8rem; min-height: 32px; }
   #btn-tema { padding: 5px 8px; font-size: 1rem; }
@@ -486,6 +495,7 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 
   /* Tabela → cartões */
   .tabela-rolagem { overflow: visible; }
+  table.empilhar { min-width: 0; }
   table.empilhar,
   table.empilhar tbody { display: block; }
   table.empilhar thead {
@@ -840,9 +850,9 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 .mensal-topo h2 { margin-bottom: 0; }
 .mensal-nav { display: flex; align-items: center; gap: 10px; }
 .mensal-nav .botao-sec { min-height: 36px; padding: 4px 14px; font-size: 1.1rem; }
-.mensal-nav strong { text-transform: capitalize; min-width: 150px; text-align: center; }
+.mensal-nav strong { text-transform: capitalize; min-width: min(150px, 40vw); text-align: center; }
 .mensal-numeros {
-  display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(160px, 100%), 1fr));
   gap: 16px; margin: 16px 0;
 }
 .mensal-numeros > div { display: flex; flex-direction: column; gap: 2px; }
@@ -887,7 +897,7 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 
 .graficos {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 18px;
   margin-top: 16px;
 }
@@ -905,7 +915,7 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 .legenda-despesa { background: var(--vermelho); opacity: .85; }
 .legenda-receita { background: var(--verde); margin-left: 10px; }
 .grafico-cat-linha {
-  display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto;
+  display: grid; grid-template-columns: minmax(80px, 1fr) minmax(50px, 2fr) auto;
   align-items: center; gap: 10px; padding: 4px 0;
 }
 
@@ -938,7 +948,7 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 
 .lista-historico { list-style: none; margin: 0; padding: 0; }
 .historico-item {
-  display: flex; justify-content: space-between; gap: 14px;
+  display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 14px;
   padding: 9px 2px; border-bottom: 1px solid var(--linha);
 }
 .historico-item .dica { white-space: nowrap; }

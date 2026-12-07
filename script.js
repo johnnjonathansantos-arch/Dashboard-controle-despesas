@@ -321,10 +321,14 @@ function trocarAba(nome) {
   if (nome === "pagas"    && !pode("pagas"))    nome = primeiraAbaPermitida();
   const lista = nome === "despesas" || nome === "pagas";
   $("aba-despesas").hidden = !lista;
+  $("aba-estatisticas").hidden = nome !== "estatisticas";
   $("aba-receitas").hidden = nome !== "receitas";
   $("aba-historico").hidden = nome !== "historico";
   $("aba-lixeira").hidden  = nome !== "lixeira";
   $("aba-config").hidden   = nome !== "config";
+  // Estatísticas: renderizar() atualiza total por dono, resumo mensal e
+  // gráficos com os dados atuais (mesma base/filtro da lista de despesas).
+  if (nome === "estatisticas") renderizar();
   if (nome === "lixeira") renderizarLixeira();
   if (nome === "receitas") { prepararFormularioReceita(); renderizarReceitas(); }
   if (nome === "historico") renderizarHistorico();

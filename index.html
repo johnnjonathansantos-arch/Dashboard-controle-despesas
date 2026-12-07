@@ -67,6 +67,7 @@
       <nav class="abas" aria-label="Seções">
         <button type="button" class="aba ativa" data-aba="despesas">Despesas</button>
         <button type="button" class="aba" data-aba="pagas">Pagas</button>
+        <button type="button" class="aba" data-aba="estatisticas">Estatísticas</button>
         <button type="button" class="aba" data-aba="receitas">Receitas</button>
         <button type="button" class="aba" data-aba="historico">Histórico</button>
         <button type="button" class="aba" data-aba="lixeira" id="aba-lixeira-btn" hidden>Lixeira</button>
@@ -81,52 +82,6 @@
 
     <!-- ABA DESPESAS -->
     <main id="aba-despesas" class="layout">
-
-      <section class="resumo" aria-labelledby="t-resumo">
-        <div class="resumo-total">
-          <h2 id="t-resumo">Total</h2>
-          <p id="total-geral" class="valor-grande">R$ 0,00</p>
-          <p id="total-info" class="dica"></p>
-        </div>
-        <ul id="lista-donos" class="donos"></ul>
-      </section>
-
-      <section class="painel resumo-mensal" aria-labelledby="t-mensal">
-        <div class="mensal-topo">
-          <h2 id="t-mensal">Resumo do mês</h2>
-          <div class="mensal-nav">
-            <button type="button" class="botao-sec" id="mes-anterior" aria-label="Mês anterior">‹</button>
-            <strong id="mes-atual-rotulo"></strong>
-            <button type="button" class="botao-sec" id="mes-seguinte" aria-label="Mês seguinte">›</button>
-          </div>
-        </div>
-        <div class="mensal-numeros">
-          <div><span class="mensal-rotulo">Total do mês</span><strong id="mensal-total">R$ 0,00</strong><span class="dica" id="mensal-variacao"></span></div>
-          <div><span class="mensal-rotulo">Fatura do cartão</span><strong id="mensal-fatura">R$ 0,00</strong><span class="dica">crédito em aberto no mês</span></div>
-          <div><span class="mensal-rotulo">Vencendo em 7 dias</span><strong id="mensal-vencendo">R$ 0,00</strong><span class="dica" id="mensal-vencendo-info"></span></div>
-          <div><span class="mensal-rotulo">Vencidas</span><strong id="mensal-vencidas">R$ 0,00</strong><span class="dica" id="mensal-vencidas-info"></span></div>
-          <div><span class="mensal-rotulo">Receitas do mês</span><strong id="mensal-receitas">R$ 0,00</strong><span class="dica" id="mensal-receitas-info"></span></div>
-          <div><span class="mensal-rotulo">Saldo do mês</span><strong id="mensal-saldo">R$ 0,00</strong><span class="dica">receitas − despesas</span></div>
-          <div><span class="mensal-rotulo">Previsão fim do mês</span><strong id="mensal-previsao">R$ 0,00</strong><span class="dica" id="mensal-previsao-info"></span></div>
-        </div>
-        <ul id="lista-faturas" class="donos mensal-categorias"></ul>
-        <ul id="lista-categorias" class="donos mensal-categorias"></ul>
-        <div class="graficos">
-          <div class="grafico-caixa">
-            <h3>Últimos 6 meses</h3>
-            <div id="grafico-meses"></div>
-            <p class="dica grafico-legenda"><span class="legenda-despesa"></span> Despesas <span class="legenda-receita"></span> Receitas</p>
-          </div>
-          <div class="grafico-caixa">
-            <h3>Para onde foi o dinheiro</h3>
-            <div id="grafico-categorias"></div>
-          </div>
-        </div>
-        <div class="acoes-backup">
-          <button type="button" class="botao-sec" id="btn-relatorio-csv">Exportar CSV do mês</button>
-          <button type="button" class="botao-sec" id="btn-relatorio-pdf">Relatório PDF (imprimir)</button>
-        </div>
-      </section>
 
       <div class="colunas" id="colunas">
         <section class="painel" id="painel-nova" aria-labelledby="t-nova">
@@ -327,6 +282,56 @@
           <button type="button" class="botao inline" id="btn-extrato-importar">Importar selecionadas</button>
         </div>
       </section>
+    </main>
+
+    <!-- ABA ESTATÍSTICAS -->
+    <main id="aba-estatisticas" class="layout" hidden>
+      <section class="resumo" aria-labelledby="t-resumo">
+        <div class="resumo-total">
+          <h2 id="t-resumo">Total</h2>
+          <p id="total-geral" class="valor-grande">R$ 0,00</p>
+          <p id="total-info" class="dica"></p>
+        </div>
+        <ul id="lista-donos" class="donos"></ul>
+      </section>
+
+      <section class="painel resumo-mensal" aria-labelledby="t-mensal">
+        <div class="mensal-topo">
+          <h2 id="t-mensal">Resumo do mês</h2>
+          <div class="mensal-nav">
+            <button type="button" class="botao-sec" id="mes-anterior" aria-label="Mês anterior">‹</button>
+            <strong id="mes-atual-rotulo"></strong>
+            <button type="button" class="botao-sec" id="mes-seguinte" aria-label="Mês seguinte">›</button>
+          </div>
+        </div>
+        <div class="mensal-numeros">
+          <div><span class="mensal-rotulo">Total do mês</span><strong id="mensal-total">R$ 0,00</strong><span class="dica" id="mensal-variacao"></span></div>
+          <div><span class="mensal-rotulo">Fatura do cartão</span><strong id="mensal-fatura">R$ 0,00</strong><span class="dica">crédito em aberto no mês</span></div>
+          <div><span class="mensal-rotulo">Vencendo em 7 dias</span><strong id="mensal-vencendo">R$ 0,00</strong><span class="dica" id="mensal-vencendo-info"></span></div>
+          <div><span class="mensal-rotulo">Vencidas</span><strong id="mensal-vencidas">R$ 0,00</strong><span class="dica" id="mensal-vencidas-info"></span></div>
+          <div><span class="mensal-rotulo">Receitas do mês</span><strong id="mensal-receitas">R$ 0,00</strong><span class="dica" id="mensal-receitas-info"></span></div>
+          <div><span class="mensal-rotulo">Saldo do mês</span><strong id="mensal-saldo">R$ 0,00</strong><span class="dica">receitas − despesas</span></div>
+          <div><span class="mensal-rotulo">Previsão fim do mês</span><strong id="mensal-previsao">R$ 0,00</strong><span class="dica" id="mensal-previsao-info"></span></div>
+        </div>
+        <ul id="lista-faturas" class="donos mensal-categorias"></ul>
+        <ul id="lista-categorias" class="donos mensal-categorias"></ul>
+        <div class="graficos">
+          <div class="grafico-caixa">
+            <h3>Últimos 6 meses</h3>
+            <div id="grafico-meses"></div>
+            <p class="dica grafico-legenda"><span class="legenda-despesa"></span> Despesas <span class="legenda-receita"></span> Receitas</p>
+          </div>
+          <div class="grafico-caixa">
+            <h3>Para onde foi o dinheiro</h3>
+            <div id="grafico-categorias"></div>
+          </div>
+        </div>
+        <div class="acoes-backup">
+          <button type="button" class="botao-sec" id="btn-relatorio-csv">Exportar CSV do mês</button>
+          <button type="button" class="botao-sec" id="btn-relatorio-pdf">Relatório PDF (imprimir)</button>
+        </div>
+      </section>
+
     </main>
 
     <!-- ABA RECEITAS -->

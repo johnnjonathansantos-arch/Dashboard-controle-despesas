@@ -4,6 +4,22 @@ Tempo estimado: **10 minutos**. Você só faz isso uma vez por navegador.
 
 ---
 
+## Atualização só da tela: aba Estatísticas (sem mexer no Apps Script)
+
+Esta atualização é **só do dashboard**: criou a aba **Estatísticas**
+(total por dono, resumo do mês, orçamentos, receitas/saldo/previsão,
+fatura, vencimentos e gráficos — tudo que ficava na aba inicial, que
+agora fica limpa só com o formulário, os filtros e a lista) e ajustou
+o layout para monitor, notebook e celular.
+
+Para publicar, suba **apenas** estes arquivos onde o dashboard já está
+hospedado (ex.: GitHub Pages): `index.html`, `script.js`, `style.css`
+e `sw.js`. Depois recarregue com **Ctrl+Shift+R**. **Não** precisa
+colar código no Apps Script nem criar nova implantação — o backend e a
+integração com o Google Sheets continuam exatamente como estão.
+
+---
+
 ## Já usa o sistema? Atualizar para esta versão
 
 A integração continua exatamente a mesma: dashboard → Apps Script →
