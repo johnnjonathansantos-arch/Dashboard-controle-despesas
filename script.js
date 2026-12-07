@@ -108,19 +108,22 @@ async function apiGET(params) {
   const url = new URL(SHEETS_URL);
   Object.entries(params).forEach(([k,v]) => url.searchParams.set(k, v));
   const ctrl = new AbortController();
-  const tmr  = setTimeout(() => ctrl.abort(), 15000);
+  const tmr  = setTimeout(() => ctrl.abort(), 60000);
   try {
     const res  = await fetch(url.toString(), { redirect: "follow", signal: ctrl.signal });
     const json = await res.json();
     if (json.erro) throw new Error(json.erro);
     return json;
+  } catch (err) {
+    if (err?.name === "AbortError") throw new Error("Tempo limite ao conectar ao Google Sheets. Tente entrar novamente.");
+    throw err;
   } finally { clearTimeout(tmr); }
 }
 async function apiPOST(corpo) {
   if (!SHEETS_URL) throw new Error("URL do Google Sheets não configurada.");
   const token = localStorage.getItem(CHAVE_TOKEN) || "";
   const ctrl = new AbortController();
-  const tmr  = setTimeout(() => ctrl.abort(), 15000);
+  const tmr  = setTimeout(() => ctrl.abort(), 60000);
   try {
     const res  = await fetch(SHEETS_URL, {
       method: "POST", redirect: "follow",
@@ -130,6 +133,9 @@ async function apiPOST(corpo) {
     const json = await res.json();
     if (json.erro) throw new Error(json.erro);
     return json;
+  } catch (err) {
+    if (err?.name === "AbortError") throw new Error("Tempo limite ao conectar ao Google Sheets. Tente entrar novamente.");
+    throw err;
   } finally { clearTimeout(tmr); }
 }
 function normalizarDespesa(d) {

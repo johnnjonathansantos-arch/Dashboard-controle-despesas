@@ -1,6 +1,6 @@
 // Cache do esqueleto do app (PWA). Dados continuam vindo do Google Sheets;
 // chamadas ao Apps Script nunca sao cacheadas.
-const CACHE = "web-finance-v2";
+const CACHE = "web-finance-v3";
 const ARQUIVOS = ["./", "./index.html", "./style.css", "./script.js",
   "./manifest.webmanifest", "./icon.svg", "./icon-192.png", "./icon-512.png"];
 
