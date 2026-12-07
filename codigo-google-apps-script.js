@@ -15,8 +15,30 @@ const ABA_USUARIOS = "Usuarios";
 const ABA_CONFIG   = "Config";
 const ABA_SESSOES  = "Sessoes";
 const ABA_RECORRENTES = "Recorrentes";
+const ABA_RECEITAS = "Receitas";
+const ABA_MODELOS  = "Modelos";
+const ABA_CARTOES  = "Cartoes";
+const ABA_HISTORICO = "Historico";
 
-const CAB_DESPESAS = ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm","compartilhadoCom","categoria","vencimento","donoId","grupoId","parcelaAtual","totalParcelas","excluidaEm"];
+const CAB_DESPESAS = ["id","valor","dono","data","pagamento","motivo","notas","pago","pagoEm","compartilhadoCom","categoria","vencimento","donoId","grupoId","parcelaAtual","totalParcelas","excluidaEm","cartaoId","comprovanteUrl","comprovanteNome","divisao"];
+const CAB_RECEITAS = ["id","valor","dono","donoId","data","descricao","categoria","criadaPorId"];
+const CAB_MODELOS  = ["id","nome","valor","dono","categoria","pagamento","motivo","notas","criadaPorId"];
+const CAB_CARTOES  = ["id","nome","fechamento","vencimento","criadaPorId"];
+const CAB_HISTORICO = ["id","quando","usuarioId","usuario","acao","entidade","entidadeId","resumo","donoId","compartilhadoCom"];
+const REGRAS_PADRAO = [
+  { palavra: "posto", categoria: "Transporte" },
+  { palavra: "combustível", categoria: "Transporte" },
+  { palavra: "gasolina", categoria: "Transporte" },
+  { palavra: "mercado", categoria: "Mercado" },
+  { palavra: "supermercado", categoria: "Mercado" },
+  { palavra: "farmácia", categoria: "Saúde" },
+  { palavra: "aluguel", categoria: "Moradia" },
+  { palavra: "condomínio", categoria: "Moradia" },
+  { palavra: "netflix", categoria: "Assinaturas" },
+  { palavra: "spotify", categoria: "Assinaturas" },
+];
+const COMPROVANTE_MAX_BYTES = 5 * 1024 * 1024;
+const COMPROVANTE_TIPOS = ["image/jpeg","image/png","image/webp","image/gif","image/heic","image/heif","application/pdf"];
 const CAB_USUARIOS = ["id","usuario","hash","perm_ver","perm_despesas","perm_pagas","perm_adicionar","perm_editar","perm_remover","perm_admin","perm_verUsuarios"];
 const CAB_CONFIG   = ["chave","valor"];
 const CAB_SESSOES  = ["tokenHash","usuarioId","expiraEm","criadaEm"];
@@ -56,11 +78,13 @@ function todasAsLinhas(aba) {
   const dados = aba.getDataRange().getValues();
   if (dados.length <= 1) return [];
   const cab = dados[0];
-  return dados.slice(1).map((linha) => {
-    const obj = {};
-    cab.forEach((col, i) => { obj[col] = linha[i]; });
-    return obj;
-  });
+  return dados.slice(1)
+    .filter((linha) => linha.some((v) => v !== "" && v !== undefined && v !== null))
+    .map((linha) => {
+      const obj = {};
+      cab.forEach((col, i) => { obj[col] = linha[i]; });
+      return obj;
+    });
 }
 
 function resposta(obj) {
@@ -107,6 +131,10 @@ function inicializarPlanilha() {
   abaOuCriar(ABA_CONFIG,   CAB_CONFIG);
   abaOuCriar(ABA_SESSOES,  CAB_SESSOES);
   abaOuCriar(ABA_RECORRENTES, CAB_RECORRENTES);
+  abaOuCriar(ABA_RECEITAS, CAB_RECEITAS);
+  abaOuCriar(ABA_MODELOS, CAB_MODELOS);
+  abaOuCriar(ABA_CARTOES, CAB_CARTOES);
+  abaOuCriar(ABA_HISTORICO, CAB_HISTORICO);
 }
 
 // ---------- Hash de senha ----------
@@ -281,6 +309,14 @@ function lerDespesas() {
     parcelaAtual:  parseInt(l.parcelaAtual, 10) || 0,
     totalParcelas: parseInt(l.totalParcelas, 10) || 0,
     excluidaEm:    l.excluidaEm ? String(l.excluidaEm) : "",
+    cartaoId:      l.cartaoId ? String(l.cartaoId) : "",
+    comprovanteUrl:  l.comprovanteUrl ? String(l.comprovanteUrl) : "",
+    comprovanteNome: l.comprovanteNome ? String(l.comprovanteNome) : "",
+    divisao: (function() {
+      const v = l.divisao;
+      if (!v || v === "" || v === "undefined") return [];
+      try { const r = JSON.parse(String(v)); return Array.isArray(r) ? r : []; } catch (e) { return []; }
+    })(),
   }));
 }
 
@@ -315,6 +351,29 @@ function linhaDaDespesa(id) {
   return null;
 }
 
+// Valida a divisão de uma despesa entre pessoas. Retorna { divisao } ou { erro }.
+function validarDivisao(bruta, valorTotal) {
+  if (bruta === undefined || bruta === null) return { divisao: null }; // nao mexe
+  if (!Array.isArray(bruta)) return { erro: "Divisão inválida." };
+  if (bruta.length === 0) return { divisao: [] };
+  if (bruta.length > 20) return { erro: "Divisão com pessoas demais." };
+  const divisao = [];
+  let soma = 0;
+  for (const parte of bruta) {
+    const nome = texto(parte && parte.nome, 80);
+    const valor = parseFloat(parte && parte.valor);
+    if (!nome) return { erro: "Informe o nome de cada pessoa na divisão." };
+    if (!isFinite(valor) || valor <= 0) return { erro: "Valor inválido na divisão." };
+    const v = Math.round(valor * 100) / 100;
+    soma += v;
+    divisao.push({ nome: nome, valor: v, pago: !!(parte && parte.pago) });
+  }
+  if (Math.abs(soma - valorTotal) > 0.01) {
+    return { erro: "A soma da divisão precisa ser igual ao valor da despesa." };
+  }
+  return { divisao: divisao };
+}
+
 // Valida e normaliza os campos de uma despesa. Retorna { dados } ou { erro }.
 function validarDespesa(corpo, u, usuarios, config, donoAtual, categoriaAtual) {
   const valor = parseFloat(corpo.valor);
@@ -330,6 +389,7 @@ function validarDespesa(corpo, u, usuarios, config, donoAtual, categoriaAtual) {
     notas:     texto(corpo.notas, 1000),
     categoria: texto(corpo.categoria, 40),
     vencimento: texto(corpo.vencimento, 10),
+    cartaoId: texto(corpo.cartaoId, 100),
   };
   if (dados.data && !dataISOValida(dados.data)) return { erro: "Data inválida." };
   if (dados.pagamento && PAGAMENTOS_VALIDOS.indexOf(dados.pagamento) === -1) {
@@ -358,6 +418,13 @@ function validarDespesa(corpo, u, usuarios, config, donoAtual, categoriaAtual) {
       return { erro: "Preencha o campo obrigatório: " + obrigatorios[campo] + "." };
     }
   }
+  if (dados.pagamento !== "credito") dados.cartaoId = "";
+  if (dados.cartaoId && !lerCartoes().some((c) => c.id === dados.cartaoId)) {
+    return { erro: "Cartão não cadastrado." };
+  }
+  const div = validarDivisao(corpo.divisao, dados.valor);
+  if (div.erro) return { erro: div.erro };
+  dados.divisao = div.divisao; // null = manter a atual (edição sem campo)
   if (!dados.dono) dados.dono = "Sem dono";
   const donoUser = usuarios.find((x) => x.usuario.toLowerCase() === dados.dono.toLowerCase());
   dados.donoId = donoUser ? donoUser.id : "";
@@ -368,7 +435,7 @@ function validarDespesa(corpo, u, usuarios, config, donoAtual, categoriaAtual) {
 
 function lerConfig() {
   const aba = abaOuCriar(ABA_CONFIG, CAB_CONFIG);
-  const cfg = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false, categoria: false, vencimento: false, donos: [], categorias: CATEGORIAS_PADRAO.slice() };
+  const cfg = { valor: true, dono: true, data: true, pagamento: true, motivo: true, notas: false, categoria: false, vencimento: false, donos: [], categorias: CATEGORIAS_PADRAO.slice(), orcamentos: {}, regras: null, emailLembretes: "" };
   todasAsLinhas(aba).forEach((l) => {
     if (l.chave === "categorias") {
       try { const r = (l.valor && l.valor !== "undefined") ? JSON.parse(String(l.valor)) : null;
@@ -381,20 +448,59 @@ function lerConfig() {
       if (!Array.isArray(cfg.donos)) cfg.donos = [];
       return;
     }
+    if (l.chave === "orcamentos") {
+      try { const r = (l.valor && l.valor !== "undefined") ? JSON.parse(String(l.valor)) : null;
+        if (r && typeof r === "object" && !Array.isArray(r)) cfg.orcamentos = r; } catch (e) { /* mantem vazio */ }
+      return;
+    }
+    if (l.chave === "regras") {
+      try { const r = (l.valor && l.valor !== "undefined") ? JSON.parse(String(l.valor)) : null;
+        if (Array.isArray(r)) cfg.regras = r; } catch (e) { /* mantem padrao */ }
+      return;
+    }
+    if (l.chave === "emailLembretes") { cfg.emailLembretes = texto(l.valor, 200); return; }
     if (l.chave in cfg && typeof cfg[l.chave] === "boolean") {
       cfg[l.chave] = l.valor === true || l.valor === "true";
     }
   });
   cfg.valor = true;
+  if (!Array.isArray(cfg.regras)) cfg.regras = REGRAS_PADRAO.slice();
   return cfg;
 }
 
+// Chaves internas da aba Config (não vão para a tela nem para o backup):
+// ultimoLembreteEm (controle anti-duplicação) e pastaComprovantesId (Drive).
+function lerConfigInterna() {
+  const aba = abaOuCriar(ABA_CONFIG, CAB_CONFIG);
+  const interna = {};
+  todasAsLinhas(aba).forEach((l) => {
+    if (l.chave === "ultimoLembreteEm" || l.chave === "pastaComprovantesId") {
+      interna[l.chave] = texto(l.valor, 200);
+    }
+  });
+  return interna;
+}
+function gravarConfigInterna(chave, valor) {
+  const aba = abaOuCriar(ABA_CONFIG, CAB_CONFIG);
+  const dados = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === chave) { aba.getRange(i + 1, 2).setValue(valor); return; }
+  }
+  aba.appendRow([chave, valor]);
+}
+
 function gravarConfig(cfg) {
+  const interna = lerConfigInterna(); // preserva chaves internas
+  const atual = lerConfig();
   const aba = abaOuCriar(ABA_CONFIG, CAB_CONFIG);
   if (aba.getLastRow() > 1) aba.getRange(2, 1, aba.getLastRow() - 1, 2).clearContent();
   ["dono", "data", "pagamento", "motivo", "notas", "categoria", "vencimento"].forEach((k) => aba.appendRow([k, !!cfg[k]]));
   aba.appendRow(["donos", JSON.stringify(Array.isArray(cfg.donos) ? cfg.donos : [])]);
   aba.appendRow(["categorias", JSON.stringify(Array.isArray(cfg.categorias) ? cfg.categorias : CATEGORIAS_PADRAO)]);
+  aba.appendRow(["orcamentos", JSON.stringify(cfg.orcamentos && typeof cfg.orcamentos === "object" ? cfg.orcamentos : atual.orcamentos)]);
+  aba.appendRow(["regras", JSON.stringify(Array.isArray(cfg.regras) ? cfg.regras : atual.regras)]);
+  aba.appendRow(["emailLembretes", texto(cfg.emailLembretes !== undefined ? cfg.emailLembretes : atual.emailLembretes, 200)]);
+  Object.keys(interna).forEach((k) => aba.appendRow([k, interna[k]]));
 }
 
 // ---------- Despesas recorrentes ----------
@@ -438,7 +544,9 @@ function linhaDespesaCompleta(id, dados, extra) {
     id, dados.valor, dados.dono, dados.data, dados.pagamento,
     dados.motivo, dados.notas, false, "", "[]",
     dados.categoria || "", dados.vencimento || "", dados.donoId || "",
-    extra.grupoId || "", extra.parcelaAtual || "", extra.totalParcelas || "", ""
+    extra.grupoId || "", extra.parcelaAtual || "", extra.totalParcelas || "", "",
+    dados.cartaoId || "", "", "",
+    JSON.stringify(Array.isArray(dados.divisao) ? dados.divisao : [])
   ];
 }
 
@@ -489,6 +597,91 @@ function limparLixeira() {
     const quando = dados[i][colExcluida - 1];
     if (quando && new Date(quando).getTime() < limite) aba.deleteRow(i + 1);
   }
+}
+
+// ---------- Receitas, modelos, cartões e histórico ----------
+
+function lerReceitas() {
+  const aba = abaOuCriar(ABA_RECEITAS, CAB_RECEITAS);
+  return todasAsLinhas(aba).map((l) => ({
+    id: String(l.id), valor: parseFloat(l.valor) || 0,
+    dono: String(l.dono), donoId: l.donoId ? String(l.donoId) : "",
+    data: paraDataISO(l.data), descricao: String(l.descricao),
+    categoria: l.categoria ? String(l.categoria) : "",
+    criadaPorId: l.criadaPorId ? String(l.criadaPorId) : "",
+  }));
+}
+function podeVerReceita(u, r, usuarios) {
+  return podeVerDespesa(u, { dono: r.dono, donoId: r.donoId, compartilhadoCom: [] }, usuarios);
+}
+function linhaDaReceita(id) {
+  const aba = abaOuCriar(ABA_RECEITAS, CAB_RECEITAS);
+  const dados = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === String(id)) return { aba: aba, linha: i + 1 };
+  }
+  return null;
+}
+
+function lerModelos() {
+  const aba = abaOuCriar(ABA_MODELOS, CAB_MODELOS);
+  return todasAsLinhas(aba).map((l) => ({
+    id: String(l.id), nome: String(l.nome), valor: parseFloat(l.valor) || 0,
+    dono: String(l.dono), categoria: l.categoria ? String(l.categoria) : "",
+    pagamento: String(l.pagamento), motivo: String(l.motivo), notas: String(l.notas),
+    criadaPorId: l.criadaPorId ? String(l.criadaPorId) : "",
+  }));
+}
+
+function lerCartoes() {
+  const aba = abaOuCriar(ABA_CARTOES, CAB_CARTOES);
+  return todasAsLinhas(aba).map((l) => ({
+    id: String(l.id), nome: String(l.nome),
+    fechamento: Math.min(Math.max(parseInt(l.fechamento, 10) || 1, 1), 31),
+    vencimento: Math.min(Math.max(parseInt(l.vencimento, 10) || 1, 1), 31),
+    criadaPorId: l.criadaPorId ? String(l.criadaPorId) : "",
+  }));
+}
+function linhaDoCartao(id) {
+  const aba = abaOuCriar(ABA_CARTOES, CAB_CARTOES);
+  const dados = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === String(id)) return { aba: aba, linha: i + 1 };
+  }
+  return null;
+}
+
+function lerHistorico() {
+  const aba = abaOuCriar(ABA_HISTORICO, CAB_HISTORICO);
+  return todasAsLinhas(aba).map((l) => ({
+    id: String(l.id), quando: String(l.quando),
+    usuarioId: String(l.usuarioId), usuario: String(l.usuario),
+    acao: String(l.acao), entidade: String(l.entidade), entidadeId: String(l.entidadeId),
+    resumo: String(l.resumo), donoId: l.donoId ? String(l.donoId) : "",
+    compartilhadoCom: (function() {
+      const v = l.compartilhadoCom;
+      if (!v || v === "" || v === "undefined") return [];
+      try { const r = JSON.parse(String(v)); return Array.isArray(r) ? r.map(String) : []; } catch (e) { return []; }
+    })(),
+  }));
+}
+
+function registrarHistorico(u, acao, entidade, entidadeId, resumo, donoId, compartilhadoCom) {
+  try {
+    abaOuCriar(ABA_HISTORICO, CAB_HISTORICO).appendRow([
+      Utilities.getUuid(), new Date().toISOString(), u ? u.id : "", u ? u.usuario : "",
+      acao, entidade, String(entidadeId || ""), texto(resumo, 300),
+      donoId || "", JSON.stringify(Array.isArray(compartilhadoCom) ? compartilhadoCom : []),
+    ]);
+  } catch (e) { /* histórico nunca bloqueia a ação principal */ }
+}
+
+function historicoVisivel(u, usuarios) {
+  const todos = lerHistorico();
+  const visiveis = (u.perm.admin || u.perm.ver) ? todos : todos.filter((h) =>
+    h.usuarioId === u.id || h.donoId === u.id || h.compartilhadoCom.includes(u.id) ||
+    (Array.isArray(u.perm.verUsuarios) && h.donoId && u.perm.verUsuarios.includes(h.donoId)));
+  return visiveis.slice(-200).reverse();
 }
 
 // ---------- Roteador principal ----------
@@ -550,6 +743,18 @@ function doPost(e) {
       case "usuario-editar":        return comTrava(() => handleUsuarioEditar(corpo, u));
       case "usuario-remover":       return comTrava(() => handleUsuarioRemover(corpo, u));
       case "config-salvar":         return comTrava(() => handleConfigSalvar(corpo, u));
+      case "receita-adicionar":     return comTrava(() => handleReceitaAdicionar(corpo, u));
+      case "receita-editar":        return comTrava(() => handleReceitaEditar(corpo, u));
+      case "receita-remover":       return comTrava(() => handleReceitaRemover(corpo, u));
+      case "modelo-criar":          return comTrava(() => handleModeloCriar(corpo, u));
+      case "modelo-remover":        return comTrava(() => handleModeloRemover(corpo, u));
+      case "cartao-criar":          return comTrava(() => handleCartaoCriar(corpo, u));
+      case "cartao-editar":         return comTrava(() => handleCartaoEditar(corpo, u));
+      case "cartao-remover":        return comTrava(() => handleCartaoRemover(corpo, u));
+      case "despesa-comprovante":   return comTrava(() => handleDespesaComprovante(corpo, u));
+      case "despesa-divisao-salvar":return comTrava(() => handleDespesaDivisaoSalvar(corpo, u));
+      case "extrato-importar":      return comTrava(() => handleExtratoImportar(corpo, u));
+      case "lembretes-ativar":      return comTrava(() => handleLembretesAtivar(corpo, u));
       default:                      return erro("Ação desconhecida");
     }
   } catch (ex) {
@@ -616,7 +821,8 @@ function handleDados(u) {
   const lixeira = pode(u, "remover") ? visiveis.filter((d) => !!d.excluidaEm) : [];
   const recorrentes = lerRecorrentes().filter((r) =>
     u.perm.admin || u.perm.ver || r.criadaPorId === u.id || r.donoId === u.id);
-  const result = { usuario: usuarioPublico(u), despesas: despesas, lixeira: lixeira, recorrentes: recorrentes, config: lerConfig() };
+  const receitas = lerReceitas().filter((r) => podeVerReceita(u, r, usuarios));
+  const result = { usuario: usuarioPublico(u), despesas: despesas, lixeira: lixeira, recorrentes: recorrentes, receitas: receitas, modelos: lerModelos(), cartoes: lerCartoes(), historico: historicoVisivel(u, usuarios), config: lerConfig() };
   if (u.perm.admin) {
     result.usuarios = usuarios.map(usuarioPublico);
   } else {
@@ -629,11 +835,15 @@ function handleDados(u) {
 function handleBackup(u) {
   if (!u.perm.admin) return erro("Sem permissão para exportar backup.", 403);
   return resposta({
-    versao: 1,
+    versao: 2,
     exportadoEm: new Date().toISOString(),
     usuarios: lerUsuarios(),
     despesas: lerDespesas(),
     recorrentes: lerRecorrentes(),
+    receitas: lerReceitas(),
+    modelos: lerModelos(),
+    cartoes: lerCartoes(),
+    historico: lerHistorico(),
     config: lerConfig(),
   });
 }
@@ -658,6 +868,8 @@ function handleDespesaAdicionar(corpo, u) {
   }
   abaOuCriar(ABA_DESPESAS, CAB_DESPESAS).appendRow(
     linhaDespesaCompleta(id, v.dados, { grupoId: grupoId }));
+  registrarHistorico(u, "criou", "despesa", id,
+    "Criou a despesa " + (v.dados.motivo || "") + " de R$ " + v.dados.valor.toFixed(2), v.dados.donoId, []);
   return resposta({ ok: true, id: id });
 }
 
@@ -684,6 +896,9 @@ function handleDespesaAdicionarVarias(corpo, u) {
     }));
     return id;
   });
+  registrarHistorico(u, "criou", "despesa", ids[0],
+    "Criou compra parcelada em " + validadas.length + "x (" + (validadas[0].motivo || "") + ")",
+    validadas[0].donoId, []);
   return resposta({ ok: true, ids: ids });
 }
 
@@ -705,8 +920,14 @@ function handleDespesaEditar(corpo, u) {
   if (v.erro) return erro(v.erro);
   const pos = linhaDaDespesa(acesso.despesa.id);
   if (!pos) return erro("Despesa não encontrada.", 404);
-  ["valor","dono","data","pagamento","motivo","notas","categoria","vencimento","donoId"]
+  ["valor","dono","data","pagamento","motivo","notas","categoria","vencimento","donoId","cartaoId"]
     .forEach((campo) => gravarCelula(pos.aba, pos.linha, campo, v.dados[campo]));
+  if (v.dados.divisao !== null && v.dados.divisao !== undefined) {
+    gravarCelula(pos.aba, pos.linha, "divisao", JSON.stringify(v.dados.divisao));
+  }
+  registrarHistorico(u, "editou", "despesa", acesso.despesa.id,
+    "Editou a despesa " + (v.dados.motivo || acesso.despesa.motivo || "") + " (R$ " + v.dados.valor.toFixed(2) + ")",
+    v.dados.donoId, acesso.despesa.compartilhadoCom);
   return resposta({ ok: true });
 }
 
@@ -716,6 +937,9 @@ function handleDespesaRemover(corpo, u) {
   const pos = linhaDaDespesa(acesso.despesa.id);
   if (!pos) return erro("Despesa não encontrada.", 404);
   gravarCelula(pos.aba, pos.linha, "excluidaEm", new Date().toISOString());
+  registrarHistorico(u, "apagou", "despesa", acesso.despesa.id,
+    "Moveu para a lixeira: " + (acesso.despesa.motivo || "") + " (R$ " + acesso.despesa.valor.toFixed(2) + ")",
+    acesso.despesa.donoId, acesso.despesa.compartilhadoCom);
   return resposta({ ok: true });
 }
 
@@ -734,6 +958,8 @@ function handleDespesaRestaurar(corpo, u) {
   ids.forEach((id) => {
     const pos = linhaDaDespesa(id);
     if (pos) gravarCelula(pos.aba, pos.linha, "excluidaEm", "");
+    registrarHistorico(u, "restaurou", "despesa", id,
+      "Restaurou da lixeira: " + (porId[id].motivo || ""), porId[id].donoId, porId[id].compartilhadoCom);
   });
   return resposta({ ok: true, restauradas: ids.length });
 }
@@ -745,6 +971,8 @@ function handleDespesaExcluirDefinitivo(corpo, u) {
   const pos = linhaDaDespesa(acesso.despesa.id);
   if (!pos) return erro("Despesa não encontrada.", 404);
   pos.aba.deleteRow(pos.linha);
+  registrarHistorico(u, "apagou", "despesa", acesso.despesa.id,
+    "Excluiu de vez: " + (acesso.despesa.motivo || ""), acesso.despesa.donoId, acesso.despesa.compartilhadoCom);
   return resposta({ ok: true });
 }
 
@@ -769,6 +997,8 @@ function handleDespesaRemoverVarios(corpo, u) {
   ids.forEach((id) => {
     const pos = linhaDaDespesa(id);
     if (pos) gravarCelula(pos.aba, pos.linha, "excluidaEm", agora);
+    registrarHistorico(u, "apagou", "despesa", id,
+      "Moveu para a lixeira: " + (porId[id].motivo || ""), porId[id].donoId, porId[id].compartilhadoCom);
   });
   return resposta({ ok: true, removidas: ids.length });
 }
@@ -793,6 +1023,9 @@ function handleDespesaPagar(corpo, u) {
     if (!pos) return;
     gravarCelula(pos.aba, pos.linha, "pago", pago);
     gravarCelula(pos.aba, pos.linha, "pagoEm", pago ? (pagoEm || paraDataISO(new Date())) : "");
+    registrarHistorico(u, pago ? "pagou" : "editou", "despesa", id,
+      (pago ? "Marcou como paga: " : "Voltou para não paga: ") + (porId[id].motivo || ""),
+      porId[id].donoId, porId[id].compartilhadoCom);
   });
   return resposta({ ok: true, alteradas: ids.length });
 }
@@ -919,6 +1152,12 @@ function handleUsuarioEditar(corpo, u) {
     JSON.stringify(alvo.perm.verUsuarios)
   ]]);
   if (corpo.novoNome) {
+    lerReceitas().forEach((r) => {
+      if (r.donoId === alvo.id) {
+        const posR = linhaDaReceita(r.id);
+        if (posR) gravarCelula(posR.aba, posR.linha, "dono", alvo.usuario);
+      }
+    });
     lerDespesas().forEach((d) => {
       if (d.donoId === alvo.id) {
         const posD = linhaDaDespesa(d.id);
@@ -971,13 +1210,378 @@ function handleConfigSalvar(corpo, u) {
     catsVistas.add(nome.toLowerCase());
     categorias.push(nome);
   }
+  // Orçamentos por categoria: { "Mercado": 800, ... } (0 ou ausente = sem limite)
+  const atualCfg = lerConfig();
+  let orcamentos = atualCfg.orcamentos;
+  if (cfg.orcamentos && typeof cfg.orcamentos === "object" && !Array.isArray(cfg.orcamentos)) {
+    orcamentos = {};
+    for (const nomeCat in cfg.orcamentos) {
+      const limite = parseFloat(cfg.orcamentos[nomeCat]);
+      const catValida = categorias.find((c) => c.toLowerCase() === texto(nomeCat, 40).toLowerCase());
+      if (catValida && isFinite(limite) && limite > 0 && limite <= 1000000000) {
+        orcamentos[catValida] = Math.round(limite * 100) / 100;
+      }
+    }
+  }
+  // Regras de auto-categorização: [{ palavra, categoria }]
+  let regras = atualCfg.regras;
+  if (Array.isArray(cfg.regras)) {
+    if (cfg.regras.length > 200) return erro("Regras demais.");
+    regras = [];
+    const palavrasVistas = new Set();
+    for (const r of cfg.regras) {
+      const palavra = texto(r && r.palavra, 60).toLowerCase();
+      const catValida = categorias.find((c) => c.toLowerCase() === texto(r && r.categoria, 40).toLowerCase());
+      if (!palavra || !catValida || palavrasVistas.has(palavra)) continue;
+      palavrasVistas.add(palavra);
+      regras.push({ palavra: palavra, categoria: catValida });
+    }
+  }
+  let emailLembretes = atualCfg.emailLembretes;
+  if (cfg.emailLembretes !== undefined) {
+    emailLembretes = texto(cfg.emailLembretes, 200);
+    if (emailLembretes && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailLembretes)) {
+      return erro("E-mail de lembretes inválido.");
+    }
+  }
   gravarConfig({
     dono: !!cfg.dono, data: !!cfg.data, pagamento: !!cfg.pagamento,
     motivo: !!cfg.motivo, notas: !!cfg.notas,
     categoria: !!cfg.categoria, vencimento: !!cfg.vencimento,
     donos: donos, categorias: categorias,
+    orcamentos: orcamentos, regras: regras, emailLembretes: emailLembretes,
   });
   return resposta({ ok: true, config: lerConfig() });
+}
+
+
+// ---------- Receitas ----------
+
+function validarReceita(corpo, u, usuarios, config, donoAtual) {
+  const valor = parseFloat(corpo.valor);
+  if (!isFinite(valor) || valor <= 0 || valor > 1000000000) return { erro: "Informe um valor maior que zero." };
+  const dados = {
+    valor: Math.round(valor * 100) / 100,
+    dono: texto(corpo.dono, 80),
+    data: texto(corpo.data, 10),
+    descricao: texto(corpo.descricao, 120),
+    categoria: texto(corpo.categoria, 40),
+  };
+  if (!dados.data || !dataISOValida(dados.data)) return { erro: "Data inválida." };
+  if (!dados.descricao) return { erro: "Informe a descrição da receita." };
+  if (!pode(u, "ver")) {
+    dados.dono = donoAtual || u.usuario;
+  } else if (dados.dono) {
+    const permitidos = (config.donos || []).concat(usuarios.map((x) => x.usuario));
+    if (donoAtual) permitidos.push(donoAtual);
+    if (!permitidos.some((n) => n.toLowerCase() === dados.dono.toLowerCase())) {
+      return { erro: "Dono da receita não cadastrado." };
+    }
+  }
+  if (!dados.dono) dados.dono = u.usuario;
+  const donoUser = usuarios.find((x) => x.usuario.toLowerCase() === dados.dono.toLowerCase());
+  dados.donoId = donoUser ? donoUser.id : "";
+  return { dados: dados };
+}
+
+function handleReceitaAdicionar(corpo, u) {
+  if (!pode(u, "adicionar")) return erro("Sem permissão para adicionar receitas.", 403);
+  const v = validarReceita(corpo, u, lerUsuarios(), lerConfig(), null);
+  if (v.erro) return erro(v.erro);
+  const id = Utilities.getUuid();
+  abaOuCriar(ABA_RECEITAS, CAB_RECEITAS).appendRow([
+    id, v.dados.valor, v.dados.dono, v.dados.donoId, v.dados.data,
+    v.dados.descricao, v.dados.categoria, u.id,
+  ]);
+  registrarHistorico(u, "criou", "receita", id,
+    "Criou a receita " + v.dados.descricao + " de R$ " + v.dados.valor.toFixed(2), v.dados.donoId, []);
+  return resposta({ ok: true, id: id });
+}
+
+function receitaAcessivel(corpo, u, permissao) {
+  if (!pode(u, permissao)) return { erro: erro("Sem permissão para esta ação.", 403) };
+  const usuarios = lerUsuarios();
+  const receita = lerReceitas().find((r) => r.id === String(corpo.id || ""));
+  if (!receita || !podeVerReceita(u, receita, usuarios)) {
+    return { erro: erro("Receita não encontrada.", 404) };
+  }
+  return { receita: receita, usuarios: usuarios };
+}
+
+function handleReceitaEditar(corpo, u) {
+  const acesso = receitaAcessivel(corpo, u, "editar");
+  if (acesso.erro) return acesso.erro;
+  const v = validarReceita(corpo, u, acesso.usuarios, lerConfig(), acesso.receita.dono);
+  if (v.erro) return erro(v.erro);
+  const pos = linhaDaReceita(acesso.receita.id);
+  if (!pos) return erro("Receita não encontrada.", 404);
+  ["valor","dono","donoId","data","descricao","categoria"]
+    .forEach((campo) => gravarCelula(pos.aba, pos.linha, campo, v.dados[campo]));
+  registrarHistorico(u, "editou", "receita", acesso.receita.id,
+    "Editou a receita " + v.dados.descricao + " (R$ " + v.dados.valor.toFixed(2) + ")", v.dados.donoId, []);
+  return resposta({ ok: true });
+}
+
+function handleReceitaRemover(corpo, u) {
+  const acesso = receitaAcessivel(corpo, u, "remover");
+  if (acesso.erro) return acesso.erro;
+  const pos = linhaDaReceita(acesso.receita.id);
+  if (!pos) return erro("Receita não encontrada.", 404);
+  pos.aba.deleteRow(pos.linha);
+  registrarHistorico(u, "apagou", "receita", acesso.receita.id,
+    "Apagou a receita " + acesso.receita.descricao + " (R$ " + acesso.receita.valor.toFixed(2) + ")",
+    acesso.receita.donoId, []);
+  return resposta({ ok: true });
+}
+
+// ---------- Modelos rápidos ----------
+
+function handleModeloCriar(corpo, u) {
+  if (!pode(u, "adicionar")) return erro("Sem permissão para criar modelos.", 403);
+  const nome = texto(corpo.nome, 60);
+  if (!nome) return erro("Informe um nome para o modelo.");
+  const valor = parseFloat(corpo.valor);
+  const pagamento = texto(corpo.pagamento, 20);
+  if (pagamento && PAGAMENTOS_VALIDOS.indexOf(pagamento) === -1) return erro("Forma de pagamento inválida.");
+  if (lerModelos().length >= 100) return erro("Modelos demais. Exclua algum antes.");
+  const id = Utilities.getUuid();
+  abaOuCriar(ABA_MODELOS, CAB_MODELOS).appendRow([
+    id, nome, isFinite(valor) && valor > 0 ? Math.round(valor * 100) / 100 : "",
+    texto(corpo.dono, 80), texto(corpo.categoria, 40), pagamento,
+    texto(corpo.motivo, 120), texto(corpo.notas, 1000), u.id,
+  ]);
+  return resposta({ ok: true, id: id });
+}
+
+function handleModeloRemover(corpo, u) {
+  const modelo = lerModelos().find((m) => m.id === String(corpo.id || ""));
+  if (!modelo) return erro("Modelo não encontrado.", 404);
+  if (!u.perm.admin && modelo.criadaPorId !== u.id) return erro("Sem permissão para excluir este modelo.", 403);
+  const aba = abaOuCriar(ABA_MODELOS, CAB_MODELOS);
+  const dados = aba.getDataRange().getValues();
+  for (let i = 1; i < dados.length; i++) {
+    if (String(dados[i][0]) === modelo.id) { aba.deleteRow(i + 1); break; }
+  }
+  return resposta({ ok: true });
+}
+
+// ---------- Cartões ----------
+
+function validarCartao(corpo) {
+  const nome = texto(corpo.nome, 60);
+  const fechamento = parseInt(corpo.fechamento, 10);
+  const vencimento = parseInt(corpo.vencimento, 10);
+  if (!nome) return { erro: "Informe o nome do cartão." };
+  if (!(fechamento >= 1 && fechamento <= 31)) return { erro: "Dia de fechamento inválido (1 a 31)." };
+  if (!(vencimento >= 1 && vencimento <= 31)) return { erro: "Dia de vencimento inválido (1 a 31)." };
+  return { dados: { nome: nome, fechamento: fechamento, vencimento: vencimento } };
+}
+
+function handleCartaoCriar(corpo, u) {
+  if (!u.perm.admin) return erro("Sem permissão para cadastrar cartões.", 403);
+  const v = validarCartao(corpo);
+  if (v.erro) return erro(v.erro);
+  if (lerCartoes().some((c) => c.nome.toLowerCase() === v.dados.nome.toLowerCase())) {
+    return erro("Já existe um cartão com esse nome.", 409);
+  }
+  const id = Utilities.getUuid();
+  abaOuCriar(ABA_CARTOES, CAB_CARTOES).appendRow([id, v.dados.nome, v.dados.fechamento, v.dados.vencimento, u.id]);
+  return resposta({ ok: true, id: id });
+}
+
+function handleCartaoEditar(corpo, u) {
+  if (!u.perm.admin) return erro("Sem permissão para editar cartões.", 403);
+  const v = validarCartao(corpo);
+  if (v.erro) return erro(v.erro);
+  const pos = linhaDoCartao(corpo.id);
+  if (!pos) return erro("Cartão não encontrado.", 404);
+  gravarCelula(pos.aba, pos.linha, "nome", v.dados.nome);
+  gravarCelula(pos.aba, pos.linha, "fechamento", v.dados.fechamento);
+  gravarCelula(pos.aba, pos.linha, "vencimento", v.dados.vencimento);
+  return resposta({ ok: true });
+}
+
+function handleCartaoRemover(corpo, u) {
+  if (!u.perm.admin) return erro("Sem permissão para excluir cartões.", 403);
+  const pos = linhaDoCartao(corpo.id);
+  if (!pos) return erro("Cartão não encontrado.", 404);
+  pos.aba.deleteRow(pos.linha);
+  // Despesas antigas mantêm o cartaoId, mas sem o cartão voltam ao cálculo
+  // de fatura pelo vencimento/data (compatibilidade).
+  return resposta({ ok: true });
+}
+
+// ---------- Comprovante no Google Drive ----------
+
+function pastaComprovantes() {
+  const interna = lerConfigInterna();
+  if (interna.pastaComprovantesId) {
+    try { return DriveApp.getFolderById(interna.pastaComprovantesId); } catch (e) { /* recria abaixo */ }
+  }
+  const nome = "Web finance - Comprovantes";
+  const existentes = DriveApp.getFoldersByName(nome);
+  const pasta = existentes.hasNext() ? existentes.next() : DriveApp.createFolder(nome);
+  gravarConfigInterna("pastaComprovantesId", pasta.getId());
+  return pasta;
+}
+
+function handleDespesaComprovante(corpo, u) {
+  const acesso = despesaAcessivel(corpo, u, "editar");
+  if (acesso.erro) return acesso.erro;
+  const tipo = texto(corpo.tipo, 60).toLowerCase();
+  if (COMPROVANTE_TIPOS.indexOf(tipo) === -1) {
+    return erro("Tipo de arquivo não aceito. Envie foto (JPG/PNG) ou PDF.");
+  }
+  const base64 = typeof corpo.base64 === "string" ? corpo.base64 : "";
+  if (!base64 || base64.length > Math.ceil(COMPROVANTE_MAX_BYTES * 4 / 3) + 1024) {
+    return erro("Arquivo muito grande. Limite de 5 MB.");
+  }
+  let bytes;
+  try { bytes = Utilities.base64Decode(base64); } catch (e) { return erro("Arquivo inválido."); }
+  if (!bytes || bytes.length === 0 || bytes.length > COMPROVANTE_MAX_BYTES) {
+    return erro("Arquivo muito grande. Limite de 5 MB.");
+  }
+  const nomeOriginal = texto(corpo.nome, 120) || "comprovante";
+  const nomeArquivo = (acesso.despesa.motivo || "despesa") + " - " + nomeOriginal;
+  const blob = Utilities.newBlob(bytes, tipo, nomeArquivo);
+  // O arquivo fica privado na pasta do dono da planilha (sem compartilhamento
+  // público): o link só abre para quem já tem acesso ao Drive dele.
+  const arquivo = pastaComprovantes().createFile(blob);
+  const pos = linhaDaDespesa(acesso.despesa.id);
+  if (!pos) return erro("Despesa não encontrada.", 404);
+  gravarCelula(pos.aba, pos.linha, "comprovanteUrl", arquivo.getUrl());
+  gravarCelula(pos.aba, pos.linha, "comprovanteNome", nomeOriginal);
+  registrarHistorico(u, "editou", "despesa", acesso.despesa.id,
+    "Anexou comprovante em: " + (acesso.despesa.motivo || ""),
+    acesso.despesa.donoId, acesso.despesa.compartilhadoCom);
+  return resposta({ ok: true, url: arquivo.getUrl(), nome: nomeOriginal });
+}
+
+// ---------- Divisão de despesa ----------
+
+function handleDespesaDivisaoSalvar(corpo, u) {
+  const acesso = despesaAcessivel(corpo, u, "editar");
+  if (acesso.erro) return acesso.erro;
+  const div = validarDivisao(corpo.divisao, acesso.despesa.valor);
+  if (div.erro) return erro(div.erro);
+  if (div.divisao === null) return erro("Divisão inválida.");
+  const pos = linhaDaDespesa(acesso.despesa.id);
+  if (!pos) return erro("Despesa não encontrada.", 404);
+  gravarCelula(pos.aba, pos.linha, "divisao", JSON.stringify(div.divisao));
+  registrarHistorico(u, "editou", "despesa", acesso.despesa.id,
+    "Atualizou a divisão de: " + (acesso.despesa.motivo || ""),
+    acesso.despesa.donoId, acesso.despesa.compartilhadoCom);
+  return resposta({ ok: true });
+}
+
+// ---------- Importar extrato CSV (linhas já lidas na tela) ----------
+
+function normalizarTextoComparacao(v) {
+  return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+}
+
+function handleExtratoImportar(corpo, u) {
+  if (!pode(u, "adicionar")) return erro("Sem permissão para importar despesas.", 403);
+  if (!Array.isArray(corpo.itens) || corpo.itens.length === 0 || corpo.itens.length > 500) {
+    return erro("Nenhuma linha do extrato selecionada.");
+  }
+  const pagamento = texto(corpo.pagamento, 20) || "debito";
+  if (PAGAMENTOS_VALIDOS.indexOf(pagamento) === -1) return erro("Forma de pagamento inválida.");
+  const usuarios = lerUsuarios();
+  const config = lerConfig();
+  let dono = pode(u, "ver") ? texto(corpo.dono, 80) : u.usuario;
+  if (pode(u, "ver") && dono) {
+    const permitidos = (config.donos || []).concat(usuarios.map((x) => x.usuario));
+    if (!permitidos.some((n) => n.toLowerCase() === dono.toLowerCase())) {
+      return erro("Dono da despesa não cadastrado.");
+    }
+  }
+  if (!dono) dono = u.usuario;
+  const donoUser = usuarios.find((x) => x.usuario.toLowerCase() === dono.toLowerCase());
+  const donoId = donoUser ? donoUser.id : "";
+
+  const existentes = lerDespesas().filter((d) => !d.excluidaEm);
+  const aba = abaOuCriar(ABA_DESPESAS, CAB_DESPESAS);
+  let importadas = 0, duplicadas = 0;
+  for (const item of corpo.itens) {
+    const valor = parseFloat(item && item.valor);
+    const data = texto(item && item.data, 10);
+    const motivo = texto(item && item.descricao, 120);
+    if (!isFinite(valor) || valor <= 0 || valor > 1000000000) return erro("Linha do extrato com valor inválido.");
+    if (!dataISOValida(data)) return erro("Linha do extrato com data inválida.");
+    if (!motivo) return erro("Linha do extrato sem descrição.");
+    const v = Math.round(valor * 100) / 100;
+    const jaExiste = existentes.some((d) =>
+      d.valor === v && d.data === data &&
+      normalizarTextoComparacao(d.motivo) === normalizarTextoComparacao(motivo));
+    if (jaExiste) { duplicadas++; continue; }
+    let categoria = texto(item && item.categoria, 40);
+    if (categoria && !config.categorias.some((c) => c.toLowerCase() === categoria.toLowerCase())) categoria = "";
+    const nova = {
+      id: Utilities.getUuid(), valor: v, dono: dono, donoId: donoId, data: data,
+      pagamento: pagamento, motivo: motivo, notas: "Importado do extrato",
+      categoria: categoria, vencimento: "", cartaoId: "", divisao: [],
+    };
+    aba.appendRow(linhaDespesaCompleta(nova.id, nova, {}));
+    existentes.push({ valor: v, data: data, motivo: motivo, excluidaEm: "" });
+    importadas++;
+  }
+  registrarHistorico(u, "criou", "despesa", "",
+    "Importou " + importadas + " despesa(s) do extrato (" + duplicadas + " duplicada(s) ignorada(s))",
+    donoId, []);
+  return resposta({ ok: true, importadas: importadas, duplicadas: duplicadas });
+}
+
+// ---------- Lembretes de vencimento por e-mail ----------
+
+// Ativa o gatilho diário (8h). Pode ser executada uma vez no editor do
+// Apps Script (função configurarLembretes) ou pelo botão nas Configurações.
+function configurarLembretes() {
+  const existentes = ScriptApp.getProjectTriggers()
+    .filter((t) => t.getHandlerFunction() === "enviarLembretesVencimento");
+  if (existentes.length === 0) {
+    ScriptApp.newTrigger("enviarLembretesVencimento").timeBased().everyDays(1).atHour(8).create();
+  }
+  return existentes.length === 0;
+}
+
+function handleLembretesAtivar(corpo, u) {
+  if (!u.perm.admin) return erro("Sem permissão para ativar lembretes.", 403);
+  const cfg = lerConfig();
+  if (!cfg.emailLembretes) return erro("Informe primeiro o e-mail dos lembretes nas Configurações.");
+  const criado = configurarLembretes();
+  return resposta({ ok: true, criado: criado });
+}
+
+// Roda pelo gatilho diário: avisa contas vencendo em até 3 dias e atrasadas.
+// Não envia duas vezes no mesmo dia (controle na aba Config).
+function enviarLembretesVencimento() {
+  inicializarPlanilha();
+  const cfg = lerConfig();
+  if (!cfg.emailLembretes) return;
+  const hoje = paraDataISO(new Date());
+  if (lerConfigInterna().ultimoLembreteEm === hoje) return;
+  const limite = (function() {
+    const d = new Date(); d.setDate(d.getDate() + 3); return paraDataISO(d);
+  })();
+  const pendentes = lerDespesas()
+    .filter((d) => !d.excluidaEm && !d.pago && d.vencimento && d.vencimento <= limite)
+    .sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+  gravarConfigInterna("ultimoLembreteEm", hoje);
+  if (!pendentes.length) return;
+  const linhas = pendentes.map((d) => {
+    const quando = d.vencimento < hoje ? "VENCIDA em " : d.vencimento === hoje ? "vence HOJE (" : "vence em ";
+    const fecha = d.vencimento === hoje ? ")" : "";
+    const dataBR = d.vencimento.split("-").reverse().join("/");
+    return "- " + (d.motivo || "Despesa") + " (" + d.dono + "): R$ " + d.valor.toFixed(2).replace(".", ",") +
+      " — " + quando + dataBR + fecha;
+  });
+  MailApp.sendEmail(
+    cfg.emailLembretes,
+    "Web finance: " + pendentes.length + " conta(s) vencendo ou vencida(s)",
+    "Olá!\n\nContas vencendo nos próximos 3 dias ou já vencidas:\n\n" +
+      linhas.join("\n") + "\n\nAbra o Web finance para conferir e marcar como pagas."
+  );
 }
 
 // ---------- Importar backup ----------
@@ -1047,6 +1651,17 @@ function handleImportar(corpo) {
       totalParcelas: parseInt(bruto.totalParcelas, 10) || 0,
       excluidaEm: bruto.excluidaEm && !isNaN(new Date(bruto.excluidaEm).getTime())
         ? String(bruto.excluidaEm) : "",
+      cartaoId: texto(bruto.cartaoId, 100),
+      comprovanteUrl: texto(bruto.comprovanteUrl, 500),
+      comprovanteNome: texto(bruto.comprovanteNome, 120),
+      divisao: (function() {
+        if (!Array.isArray(bruto.divisao)) return [];
+        return bruto.divisao.slice(0, 20).map((parte) => ({
+          nome: texto(parte && parte.nome, 80),
+          valor: Math.round((parseFloat(parte && parte.valor) || 0) * 100) / 100,
+          pago: !!(parte && parte.pago),
+        })).filter((parte) => parte.nome && parte.valor > 0);
+      })(),
     });
   }
 
@@ -1071,14 +1686,74 @@ function handleImportar(corpo) {
     });
   }
 
+  const receitasBrutas = Array.isArray(corpo.receitas) ? corpo.receitas : [];
+  if (receitasBrutas.length > 10000) return erro("Arquivo de backup inválido.");
+  const receitas = [];
+  for (const bruto of receitasBrutas) {
+    const id = texto(bruto && bruto.id, 100);
+    const valor = parseFloat(bruto && bruto.valor);
+    const data = texto(bruto && bruto.data, 10);
+    if (!id || !isFinite(valor) || valor < 0) return erro("Arquivo de backup inválido.");
+    if (data && !dataISOValida(data)) return erro("Arquivo de backup inválido.");
+    receitas.push({
+      id: id, valor: Math.round(valor * 100) / 100,
+      dono: texto(bruto.dono, 80) || "Sem dono",
+      donoId: idsUsuarios.has(texto(bruto.donoId, 100)) ? texto(bruto.donoId, 100) : "",
+      data: data, descricao: texto(bruto.descricao, 120),
+      categoria: texto(bruto.categoria, 40),
+      criadaPorId: idsUsuarios.has(texto(bruto.criadaPorId, 100)) ? texto(bruto.criadaPorId, 100) : "",
+    });
+  }
+  const modelosBrutos = Array.isArray(corpo.modelos) ? corpo.modelos : [];
+  if (modelosBrutos.length > 500) return erro("Arquivo de backup inválido.");
+  const modelos = modelosBrutos.map((bruto) => ({
+    id: texto(bruto && bruto.id, 100) || Utilities.getUuid(),
+    nome: texto(bruto && bruto.nome, 60),
+    valor: parseFloat(bruto && bruto.valor) > 0 ? Math.round(parseFloat(bruto.valor) * 100) / 100 : "",
+    dono: texto(bruto && bruto.dono, 80), categoria: texto(bruto && bruto.categoria, 40),
+    pagamento: PAGAMENTOS_VALIDOS.indexOf(texto(bruto && bruto.pagamento, 20)) >= 0 ? texto(bruto.pagamento, 20) : "",
+    motivo: texto(bruto && bruto.motivo, 120), notas: texto(bruto && bruto.notas, 1000),
+    criadaPorId: idsUsuarios.has(texto(bruto && bruto.criadaPorId, 100)) ? texto(bruto.criadaPorId, 100) : "",
+  })).filter((m) => m.nome);
+  const cartoesBrutos = Array.isArray(corpo.cartoes) ? corpo.cartoes : [];
+  if (cartoesBrutos.length > 100) return erro("Arquivo de backup inválido.");
+  const cartoes = cartoesBrutos.map((bruto) => ({
+    id: texto(bruto && bruto.id, 100) || Utilities.getUuid(),
+    nome: texto(bruto && bruto.nome, 60),
+    fechamento: Math.min(Math.max(parseInt(bruto && bruto.fechamento, 10) || 1, 1), 31),
+    vencimento: Math.min(Math.max(parseInt(bruto && bruto.vencimento, 10) || 1, 1), 31),
+    criadaPorId: idsUsuarios.has(texto(bruto && bruto.criadaPorId, 100)) ? texto(bruto.criadaPorId, 100) : "",
+  })).filter((c) => c.nome);
+  const historicoBruto = Array.isArray(corpo.historico) ? corpo.historico : [];
+  if (historicoBruto.length > 20000) return erro("Arquivo de backup inválido.");
+  const historico = historicoBruto.map((bruto) => ({
+    id: texto(bruto && bruto.id, 100) || Utilities.getUuid(),
+    quando: texto(bruto && bruto.quando, 40),
+    usuarioId: texto(bruto && bruto.usuarioId, 100),
+    usuario: texto(bruto && bruto.usuario, 40),
+    acao: texto(bruto && bruto.acao, 20), entidade: texto(bruto && bruto.entidade, 20),
+    entidadeId: texto(bruto && bruto.entidadeId, 100), resumo: texto(bruto && bruto.resumo, 300),
+    donoId: texto(bruto && bruto.donoId, 100),
+    compartilhadoCom: Array.isArray(bruto && bruto.compartilhadoCom)
+      ? bruto.compartilhadoCom.map((x) => texto(x, 100)).filter((x) => idsUsuarios.has(x)) : [],
+  }));
+
   const abaDespesas = abaOuCriar(ABA_DESPESAS, CAB_DESPESAS);
   const abaUsuarios = abaOuCriar(ABA_USUARIOS, CAB_USUARIOS);
   const abaSessoes  = abaOuCriar(ABA_SESSOES, CAB_SESSOES);
   const abaRecorrentes = abaOuCriar(ABA_RECORRENTES, CAB_RECORRENTES);
+  const abaReceitas = abaOuCriar(ABA_RECEITAS, CAB_RECEITAS);
+  const abaModelos = abaOuCriar(ABA_MODELOS, CAB_MODELOS);
+  const abaCartoes = abaOuCriar(ABA_CARTOES, CAB_CARTOES);
+  const abaHistorico = abaOuCriar(ABA_HISTORICO, CAB_HISTORICO);
   if (abaDespesas.getLastRow() > 1) abaDespesas.getRange(2, 1, abaDespesas.getLastRow() - 1, CAB_DESPESAS.length).clearContent();
   if (abaUsuarios.getLastRow() > 1) abaUsuarios.getRange(2, 1, abaUsuarios.getLastRow() - 1, CAB_USUARIOS.length).clearContent();
   if (abaSessoes.getLastRow() > 1)  abaSessoes.getRange(2, 1, abaSessoes.getLastRow() - 1, CAB_SESSOES.length).clearContent();
   if (abaRecorrentes.getLastRow() > 1) abaRecorrentes.getRange(2, 1, abaRecorrentes.getLastRow() - 1, CAB_RECORRENTES.length).clearContent();
+  if (abaReceitas.getLastRow() > 1) abaReceitas.getRange(2, 1, abaReceitas.getLastRow() - 1, CAB_RECEITAS.length).clearContent();
+  if (abaModelos.getLastRow() > 1) abaModelos.getRange(2, 1, abaModelos.getLastRow() - 1, CAB_MODELOS.length).clearContent();
+  if (abaCartoes.getLastRow() > 1) abaCartoes.getRange(2, 1, abaCartoes.getLastRow() - 1, CAB_CARTOES.length).clearContent();
+  if (abaHistorico.getLastRow() > 1) abaHistorico.getRange(2, 1, abaHistorico.getLastRow() - 1, CAB_HISTORICO.length).clearContent();
 
   usuarios.forEach(gravarUsuario);
   despesas.forEach((d) => {
@@ -1086,7 +1761,8 @@ function handleImportar(corpo) {
       d.id, d.valor, d.dono, d.data, d.pagamento, d.motivo, d.notas,
       d.pago, d.pagoEm, JSON.stringify(d.compartilhadoCom),
       d.categoria, d.vencimento, d.donoId, d.grupoId,
-      d.parcelaAtual || "", d.totalParcelas || "", d.excluidaEm
+      d.parcelaAtual || "", d.totalParcelas || "", d.excluidaEm,
+      d.cartaoId, d.comprovanteUrl, d.comprovanteNome, JSON.stringify(d.divisao)
     ]);
   });
   recorrentes.forEach((r) => {
@@ -1094,6 +1770,19 @@ function handleImportar(corpo) {
       r.id, r.valor, r.dono, r.donoId, r.categoria, r.pagamento, r.motivo,
       r.notas, r.diaVencimento, r.ativa, r.ultimaGeracao, r.criadaPorId
     ]);
+  });
+  receitas.forEach((r) => {
+    abaReceitas.appendRow([r.id, r.valor, r.dono, r.donoId, r.data, r.descricao, r.categoria, r.criadaPorId]);
+  });
+  modelos.forEach((m) => {
+    abaModelos.appendRow([m.id, m.nome, m.valor, m.dono, m.categoria, m.pagamento, m.motivo, m.notas, m.criadaPorId]);
+  });
+  cartoes.forEach((c) => {
+    abaCartoes.appendRow([c.id, c.nome, c.fechamento, c.vencimento, c.criadaPorId]);
+  });
+  historico.forEach((h) => {
+    abaHistorico.appendRow([h.id, h.quando, h.usuarioId, h.usuario, h.acao, h.entidade,
+      h.entidadeId, h.resumo, h.donoId, JSON.stringify(h.compartilhadoCom)]);
   });
 
   if (corpo.config && typeof corpo.config === "object") {
@@ -1109,6 +1798,10 @@ function handleImportar(corpo) {
       categorias: Array.isArray(cfg.categorias)
         ? cfg.categorias.map((n) => texto(n, 40)).filter(Boolean).slice(0, 50)
         : CATEGORIAS_PADRAO,
+      orcamentos: (cfg.orcamentos && typeof cfg.orcamentos === "object" && !Array.isArray(cfg.orcamentos))
+        ? cfg.orcamentos : {},
+      regras: Array.isArray(cfg.regras) ? cfg.regras.slice(0, 200) : REGRAS_PADRAO,
+      emailLembretes: texto(cfg.emailLembretes, 200),
     });
   }
 

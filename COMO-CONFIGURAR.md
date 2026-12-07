@@ -4,20 +4,63 @@ Tempo estimado: **10 minutos**. Você só faz isso uma vez por navegador.
 
 ---
 
-## Já usa o sistema? Atualização de segurança
+## Já usa o sistema? Atualizar para esta versão
 
-Se você já tem a planilha funcionando, não precisa criar outra:
+A integração continua exatamente a mesma: dashboard → Apps Script →
+sua planilha do Google Sheets como banco de dados, mesmas abas e mesmos
+dados. As abas e colunas novas (Receitas, Modelos, Cartoes, Historico e
+as colunas de cartão/comprovante/divisão em Despesas) são criadas
+automaticamente na primeira vez que o sistema roda. Nada de migração manual.
 
 1. Abra a planilha → **Extensões** → **Apps Script**
 2. Apague o código antigo e cole o novo `codigo-google-apps-script.js`
-3. Salve e crie uma **nova implantação** como App da Web (passo 4 abaixo).
-   Isso gera uma **URL nova** — use essa, porque a URL antiga estava escrita
-   no código-fonte antigo e deve ser considerada exposta.
-4. Arquive a implantação antiga em **Implantar** → **Gerenciar implantações**
-   para a URL antiga parar de funcionar.
-5. Abra o dashboard atualizado, cole a URL nova quando ele pedir e faça
-   login de novo. Suas despesas e usuários continuam na planilha, e as
-   senhas atuais continuam valendo (o hash é atualizado no primeiro login).
+3. Salve (Ctrl+S)
+4. **Implantar** → **Gerenciar implantações** → no lápis ✏️ da implantação
+   atual, em **Versão** escolha **Nova versão** e clique em **Implantar**.
+   Editando a implantação existente, a **URL continua a mesma** — não
+   precisa colar URL de novo no dashboard.
+   - Só crie uma implantação nova (URL nova) se a antiga tiver vazado.
+     Nesse caso, arquive a antiga e cole a URL nova no dashboard.
+5. Publique os arquivos novos do dashboard (index.html, script.js,
+   style.css, sw.js) onde ele já está hospedado (ex.: GitHub Pages) e
+   recarregue a página (Ctrl+Shift+R se o navegador segurar a versão antiga).
+6. Faça login de novo se o sistema pedir. Despesas, usuários e senhas
+   continuam valendo.
+
+### Autorizações novas que o Google pode pedir
+
+Esta versão usa três recursos novos do Apps Script, e na primeira
+utilização o Google pode pedir autorização extra para a sua conta:
+
+- **Google Drive** — para salvar comprovantes na pasta
+  "Web finance - Comprovantes" (criada automaticamente, privada).
+- **Envio de e-mail** — para os lembretes de vencimento.
+- **Gatilhos** — para rodar o lembrete todo dia às 8h.
+
+Se aparecer a tela de autorização, clique em **Autorizar acesso** e siga
+os passos (se aparecer "Google não verificou este app", clique em
+**Avançado** → **Acessar (nome do projeto)**). É o seu próprio script,
+na sua própria planilha.
+
+### Ativar os lembretes de vencimento por e-mail
+
+1. Entre como administrador → **Configurações** →
+   **Lembretes de vencimento por e-mail**
+2. Informe o e-mail que deve receber os avisos e clique em **Salvar e-mail**
+3. Clique em **Ativar lembretes diários** (uma vez só)
+
+Pronto: todo dia às 8h o sistema envia um e-mail com as contas vencendo
+em até 3 dias e as vencidas, no máximo uma vez por dia. Se o botão não
+funcionar, alternativa manual: no editor do Apps Script, selecione a
+função `configurarLembretes` e clique em **Executar** uma vez.
+
+### Comprovantes
+
+Ao anexar uma foto/PDF (até 5 MB) numa despesa, o arquivo vai para a
+pasta **"Web finance - Comprovantes"** no Google Drive da conta dona da
+planilha. O arquivo **não** é tornado público: o link guardado na despesa
+só abre para quem já tem acesso àquele Drive. Se outra pessoa do sistema
+precisar ver os comprovantes, compartilhe a pasta com ela no Drive.
 
 ---
 
@@ -94,6 +137,13 @@ Sim. Abra a planilha no Google Sheets a qualquer hora e verá as abas:
 - *Config* — configurações do sistema
 - *Sessoes* — sessões de login ativas (só o hash do token, com validade de 7 dias)
 - *Recorrentes* — despesas que se repetem todo mês (geradas ao abrir o sistema)
+- *Receitas* — entradas cadastradas (salário etc.), para o saldo do mês
+- *Modelos* — modelos rápidos de despesa
+- *Cartoes* — cartões com dia de fechamento e vencimento (fatura por ciclo)
+- *Historico* — quem criou/editou/apagou/restaurou cada despesa e receita
+
+Orçamentos por categoria, regras de auto-categorização e o e-mail dos
+lembretes ficam na aba *Config*, junto das outras configurações.
 
 Colunas novas (categoria, vencimento etc.) são criadas automaticamente na
 aba *Despesas* na primeira vez que o sistema roda. Nada precisa ser migrado

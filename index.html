@@ -28,7 +28,7 @@
       <p class="dica">Cole abaixo a URL gerada ao publicar o script na sua planilha Google. Ela fica salva só neste navegador.<br>Consulte o arquivo <strong>COMO-CONFIGURAR.md</strong> para o passo a passo.</p>
 
       <label for="url-atual">URL do Web App (Apps Script)</label>
-      <input id="url-atual" type="url" placeholder="https://script.google.com/macros/s/AKfycbwqJSlUZnqkZAm2Q4I5rYgU8K7QMRirw80OchJoqXqU-jsV4V7XwDLgvOIdsPCuNia8/exec" required>
+      <input id="url-atual" type="url" placeholder="https://script.google.com/macros/s/..." required>
 
       <p id="url-erro" class="erro" role="alert"></p>
       <button type="submit" class="botao">Salvar e conectar</button>
@@ -67,6 +67,8 @@
       <nav class="abas" aria-label="Seções">
         <button type="button" class="aba ativa" data-aba="despesas">Despesas</button>
         <button type="button" class="aba" data-aba="pagas">Pagas</button>
+        <button type="button" class="aba" data-aba="receitas">Receitas</button>
+        <button type="button" class="aba" data-aba="historico">Histórico</button>
         <button type="button" class="aba" data-aba="lixeira" id="aba-lixeira-btn" hidden>Lixeira</button>
         <button type="button" class="aba" data-aba="config" id="aba-config-btn" hidden>Configurações</button>
       </nav>
@@ -103,13 +105,36 @@
           <div><span class="mensal-rotulo">Fatura do cartão</span><strong id="mensal-fatura">R$ 0,00</strong><span class="dica">crédito em aberto no mês</span></div>
           <div><span class="mensal-rotulo">Vencendo em 7 dias</span><strong id="mensal-vencendo">R$ 0,00</strong><span class="dica" id="mensal-vencendo-info"></span></div>
           <div><span class="mensal-rotulo">Vencidas</span><strong id="mensal-vencidas">R$ 0,00</strong><span class="dica" id="mensal-vencidas-info"></span></div>
+          <div><span class="mensal-rotulo">Receitas do mês</span><strong id="mensal-receitas">R$ 0,00</strong><span class="dica" id="mensal-receitas-info"></span></div>
+          <div><span class="mensal-rotulo">Saldo do mês</span><strong id="mensal-saldo">R$ 0,00</strong><span class="dica">receitas − despesas</span></div>
+          <div><span class="mensal-rotulo">Previsão fim do mês</span><strong id="mensal-previsao">R$ 0,00</strong><span class="dica" id="mensal-previsao-info"></span></div>
         </div>
+        <ul id="lista-faturas" class="donos mensal-categorias"></ul>
         <ul id="lista-categorias" class="donos mensal-categorias"></ul>
+        <div class="graficos">
+          <div class="grafico-caixa">
+            <h3>Últimos 6 meses</h3>
+            <div id="grafico-meses"></div>
+            <p class="dica grafico-legenda"><span class="legenda-despesa"></span> Despesas <span class="legenda-receita"></span> Receitas</p>
+          </div>
+          <div class="grafico-caixa">
+            <h3>Para onde foi o dinheiro</h3>
+            <div id="grafico-categorias"></div>
+          </div>
+        </div>
+        <div class="acoes-backup">
+          <button type="button" class="botao-sec" id="btn-relatorio-csv">Exportar CSV do mês</button>
+          <button type="button" class="botao-sec" id="btn-relatorio-pdf">Relatório PDF (imprimir)</button>
+        </div>
       </section>
 
       <div class="colunas" id="colunas">
         <section class="painel" id="painel-nova" aria-labelledby="t-nova">
           <h2 id="t-nova">Nova despesa</h2>
+          <div id="bloco-modelos" hidden>
+            <p class="dica">Modelos rápidos:</p>
+            <div id="lista-modelos" class="modelos-rapidos"></div>
+          </div>
           <form id="form-despesa" autocomplete="off">
             <label for="d-valor" data-campo="valor">Valor (R$)</label>
             <input id="d-valor" type="number" step="0.01" min="0.01" inputmode="decimal">
@@ -151,6 +176,10 @@
                 <option value="24">24x</option>
               </select>
               <p id="parcela-preview" class="dica parcela-preview"></p>
+              <label for="d-cartao">Cartão</label>
+              <select id="d-cartao">
+                <option value="">Sem cartão cadastrado</option>
+              </select>
             </div>
 
             <label for="d-categoria" data-campo="categoria">Categoria</label>
@@ -171,8 +200,25 @@
               <label><input type="checkbox" id="d-recorrente"> Repetir todo mês (despesa recorrente)</label>
             </div>
 
+            <div class="checks">
+              <label><input type="checkbox" id="d-dividir"> Dividir com outras pessoas</label>
+            </div>
+            <div id="bloco-divisao" hidden>
+              <div id="lista-divisao"></div>
+              <div class="acoes-backup">
+                <button type="button" class="botao-sec" id="btn-divisao-adicionar">+ Pessoa</button>
+                <button type="button" class="botao-sec" id="btn-divisao-igual">Dividir igual</button>
+              </div>
+              <p id="divisao-info" class="dica"></p>
+            </div>
+
+            <label for="d-comprovante">Comprovante (foto ou PDF, até 5 MB)</label>
+            <input id="d-comprovante" type="file" accept="image/*,application/pdf">
+            <p id="comprovante-atual" class="dica" hidden></p>
+
             <p id="despesa-erro" class="erro" role="alert"></p>
             <button type="submit" id="btn-salvar" class="botao">Adicionar despesa</button>
+            <button type="button" id="btn-salvar-modelo" class="botao-sec bloco espaco">Salvar como modelo rápido</button>
             <button type="button" id="btn-cancelar-edicao" class="botao-sec bloco espaco" hidden>Cancelar edição</button>
           </form>
 
@@ -252,6 +298,80 @@
           <p id="vazio" class="vazio" hidden></p>
         </section>
       </div>
+
+      <section class="painel" id="painel-extrato" aria-labelledby="t-extrato" hidden>
+        <h2 id="t-extrato">Importar extrato do banco (CSV)</h2>
+        <p class="dica">Envie o CSV do extrato: eu mostro as linhas encontradas, marco prováveis duplicados e importo só o que você selecionar.</p>
+        <label for="arquivo-extrato">Arquivo CSV do extrato</label>
+        <input id="arquivo-extrato" type="file" accept=".csv,text/csv,text/plain">
+        <div id="extrato-previa" hidden>
+          <div class="filtros">
+            <div>
+              <label for="extrato-pagamento">Forma de pagamento das importadas</label>
+              <select id="extrato-pagamento">
+                <option value="debito">Cartão de débito</option>
+                <option value="pix">Pix</option>
+                <option value="credito">Cartão de crédito</option>
+                <option value="dinheiro">Dinheiro</option>
+                <option value="depois">Pagar depois</option>
+              </select>
+            </div>
+          </div>
+          <div class="tabela-rolagem">
+            <table class="empilhar">
+              <thead><tr><th><span class="so-leitor">Importar</span></th><th>Data</th><th>Descrição</th><th>Categoria sugerida</th><th class="num">Valor</th><th>Aviso</th></tr></thead>
+              <tbody id="extrato-corpo"></tbody>
+            </table>
+          </div>
+          <p id="extrato-info" class="dica"></p>
+          <button type="button" class="botao inline" id="btn-extrato-importar">Importar selecionadas</button>
+        </div>
+      </section>
+    </main>
+
+    <!-- ABA RECEITAS -->
+    <main id="aba-receitas" class="layout" hidden>
+      <div class="colunas">
+        <section class="painel" aria-labelledby="t-nova-receita">
+          <h2 id="t-nova-receita">Nova receita</h2>
+          <form id="form-receita" autocomplete="off">
+            <label for="r-valor">Valor (R$)</label>
+            <input id="r-valor" type="number" step="0.01" min="0.01" inputmode="decimal">
+            <label for="r-dono">Dono da receita</label>
+            <select id="r-dono"><option value="">Selecione o dono</option></select>
+            <label for="r-data">Data</label>
+            <input id="r-data" type="date">
+            <label for="r-descricao">Descrição</label>
+            <input id="r-descricao" type="text" placeholder="Ex.: Salário">
+            <label for="r-categoria">Categoria</label>
+            <select id="r-categoria"><option value="">Sem categoria</option></select>
+            <p id="receita-erro" class="erro" role="alert"></p>
+            <button type="submit" id="btn-salvar-receita" class="botao">Adicionar receita</button>
+            <button type="button" id="btn-cancelar-receita" class="botao-sec bloco espaco" hidden>Cancelar edição</button>
+          </form>
+        </section>
+        <section class="painel" aria-labelledby="t-lista-receitas">
+          <h2 id="t-lista-receitas">Receitas</h2>
+          <p class="dica" id="receitas-total"></p>
+          <div class="tabela-rolagem">
+            <table class="empilhar">
+              <thead><tr><th>Data</th><th>Dono</th><th>Categoria</th><th>Descrição</th><th class="num">Valor</th><th><span class="so-leitor">Ações</span></th></tr></thead>
+              <tbody id="corpo-receitas"></tbody>
+            </table>
+          </div>
+          <p id="receitas-vazio" class="vazio" hidden>Nenhuma receita cadastrada ainda.</p>
+        </section>
+      </div>
+    </main>
+
+    <!-- ABA HISTÓRICO -->
+    <main id="aba-historico" class="layout" hidden>
+      <section class="painel" aria-labelledby="t-historico">
+        <h2 id="t-historico">Histórico de alterações</h2>
+        <p class="dica">Quem criou, editou, apagou ou restaurou cada despesa e receita (últimas 200 alterações que você pode ver).</p>
+        <ul id="lista-historico" class="lista-historico"></ul>
+        <p id="historico-vazio" class="vazio" hidden>Nenhuma alteração registrada ainda.</p>
+      </section>
     </main>
 
     <!-- ABA LIXEIRA -->
@@ -293,6 +413,52 @@
             </div>
             <p id="categoria-erro" class="erro" role="alert"></p>
           </form>
+
+          <h2 class="subtitulo">Orçamento por categoria</h2>
+          <p class="dica">Limite mensal por categoria. Deixe vazio para não ter limite. O resumo mostra a barra e avisa perto do teto.</p>
+          <div id="lista-orcamentos"></div>
+          <p id="orcamento-erro" class="erro" role="alert"></p>
+          <button type="button" class="botao inline" id="btn-salvar-orcamentos">Salvar orçamentos</button>
+
+          <h2 class="subtitulo">Auto-categorização</h2>
+          <p class="dica">Se o motivo contiver a palavra, a categoria é preenchida sozinha (sem sobrescrever sua escolha manual).</p>
+          <ul id="lista-regras" class="lista-donos-config"></ul>
+          <form id="form-regra" class="form-dono" autocomplete="off">
+            <div class="form-dono-linha">
+              <input id="nova-regra-palavra" type="text" placeholder="Palavra (ex.: posto)" maxlength="60" required>
+              <select id="nova-regra-categoria"></select>
+              <button type="submit" class="botao inline">Adicionar</button>
+            </div>
+            <p id="regra-erro" class="erro" role="alert"></p>
+          </form>
+
+          <h2 class="subtitulo">Cartões de crédito</h2>
+          <p class="dica">Com o cartão cadastrado, a fatura é agrupada pelo ciclo de fechamento e vencimento.</p>
+          <ul id="lista-cartoes-config" class="lista-donos-config"></ul>
+          <form id="form-cartao" class="form-dono" autocomplete="off">
+            <div class="form-dono-linha">
+              <input id="novo-cartao-nome" type="text" placeholder="Nome do cartão" maxlength="60" required>
+              <input id="novo-cartao-fechamento" type="number" min="1" max="31" placeholder="Fecha dia" required>
+              <input id="novo-cartao-vencimento" type="number" min="1" max="31" placeholder="Vence dia" required>
+              <button type="submit" class="botao inline">Adicionar</button>
+            </div>
+            <p id="cartao-erro" class="erro" role="alert"></p>
+          </form>
+
+          <h2 class="subtitulo">Modelos rápidos</h2>
+          <p class="dica">Modelos salvos a partir do formulário de despesa. Exclua os que não usa mais.</p>
+          <ul id="lista-modelos-config" class="lista-donos-config"></ul>
+
+          <h2 class="subtitulo">Lembretes de vencimento por e-mail</h2>
+          <p class="dica">Todo dia às 8h o sistema avisa por e-mail as contas vencendo em até 3 dias e as vencidas (uma vez por dia).</p>
+          <form id="form-lembretes" class="form-dono" autocomplete="off">
+            <div class="form-dono-linha">
+              <input id="email-lembretes" type="email" placeholder="seu@email.com" maxlength="200">
+              <button type="submit" class="botao inline">Salvar e-mail</button>
+            </div>
+            <p id="lembretes-info" class="dica"></p>
+          </form>
+          <button type="button" class="botao-sec" id="btn-ativar-lembretes">Ativar lembretes diários</button>
 
           <h2 class="subtitulo">Backup e outros aparelhos</h2>
           <p class="dica">Os dados ficam guardados no Google Sheets. Para levar os dados para outra planilha ou fazer backup local, use os botões abaixo.</p>
@@ -394,6 +560,21 @@
       </div>
     </div>
   </div>
+
+  <!-- Modal de divisão da despesa -->
+  <div id="modal-divisao" class="modal-fundo" hidden>
+    <div class="modal-caixa" role="dialog" aria-modal="true" aria-labelledby="modal-divisao-titulo">
+      <h3 id="modal-divisao-titulo">Divisão da despesa</h3>
+      <p class="dica" id="modal-divisao-info"></p>
+      <ul id="modal-divisao-lista" class="modal-usuarios"></ul>
+      <div class="modal-acoes">
+        <button type="button" id="modal-divisao-fechar" class="botao-sec">Fechar</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Relatório mensal para impressão/PDF -->
+  <section id="relatorio-impressao" hidden></section>
 
   <div id="toast-desfazer" class="toast" hidden>
     <span id="toast-texto"></span>

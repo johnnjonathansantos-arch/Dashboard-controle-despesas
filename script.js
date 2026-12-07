@@ -31,6 +31,12 @@ let usuarios        = [];
 let despesas        = [];
 let lixeira         = [];
 let recorrentes     = [];
+let receitas        = [];
+let modelos         = [];
+let cartoes         = [];
+let historico       = [];
+let editandoReceitaId = null;
+let categoriaManual = false; // true quando o usuário escolhe a categoria na mão
 let config          = {};
 let donosCadastrados = [];
 let categoriasCadastradas = [];
@@ -133,6 +139,10 @@ function normalizarDespesa(d) {
     pagoEm:           normalizarData(d.pagoEm),
     vencimento:       normalizarData(d.vencimento),
     categoria:        d.categoria || "",
+    cartaoId:         d.cartaoId || "",
+    comprovanteUrl:   d.comprovanteUrl || "",
+    comprovanteNome:  d.comprovanteNome || "",
+    divisao:          Array.isArray(d.divisao) ? d.divisao : [],
     compartilhadoCom: Array.isArray(d.compartilhadoCom) ? d.compartilhadoCom : [],
   };
 }
@@ -140,6 +150,10 @@ function aplicarDados(res) {
   despesas    = (res.despesas || []).map(normalizarDespesa);
   lixeira     = (res.lixeira || []).map(normalizarDespesa);
   recorrentes = Array.isArray(res.recorrentes) ? res.recorrentes : [];
+  receitas    = Array.isArray(res.receitas) ? res.receitas.map(r => ({ ...r, data: normalizarData(r.data) })) : [];
+  modelos     = Array.isArray(res.modelos) ? res.modelos : [];
+  cartoes     = Array.isArray(res.cartoes) ? res.cartoes : [];
+  historico   = Array.isArray(res.historico) ? res.historico : [];
   config      = { ...OBRIG_PADRAO, ...(res.config || {}), valor: true };
   donosCadastrados      = Array.isArray(res.config?.donos) ? res.config.donos : [];
   categoriasCadastradas = Array.isArray(res.config?.categorias) ? res.config.categorias : CATEGORIAS_PADRAO.slice();
@@ -301,14 +315,20 @@ function trocarAba(nome) {
   if (nome === "pagas"    && !pode("pagas"))    nome = primeiraAbaPermitida();
   const lista = nome === "despesas" || nome === "pagas";
   $("aba-despesas").hidden = !lista;
+  $("aba-receitas").hidden = nome !== "receitas";
+  $("aba-historico").hidden = nome !== "historico";
   $("aba-lixeira").hidden  = nome !== "lixeira";
   $("aba-config").hidden   = nome !== "config";
   if (nome === "lixeira") renderizarLixeira();
+  if (nome === "receitas") { prepararFormularioReceita(); renderizarReceitas(); }
+  if (nome === "historico") renderizarHistorico();
   document.querySelectorAll(".aba").forEach(b => b.classList.toggle("ativa", b.dataset.aba === nome));
   if (lista) {
     visao = nome;
     limparFiltros(); selecionadas.clear(); editandoId = null;
+    categoriaManual = false;
     $("form-despesa").reset();
+    limparDivisaoFormulario();
     $("bloco-parcelas").hidden = true;
     atualizarTextosDaVisao();
     prepararFormulario();
@@ -363,6 +383,16 @@ function prepararFormulario() {
     categoriasCadastradas.forEach(n => selCat.append(new Option(n, n)));
     if (categoriasCadastradas.includes(anteriorCat)) selCat.value = anteriorCat;
   }
+  const selCartao = $("d-cartao");
+  if (selCartao) {
+    const anteriorCartao = selCartao.value;
+    selCartao.replaceChildren(new Option("Sem cartão cadastrado", ""));
+    cartoes.forEach(c => selCartao.append(new Option(`${c.nome} (fecha dia ${c.fechamento}, vence dia ${c.vencimento})`, c.id)));
+    if (cartoes.some(c => c.id === anteriorCartao)) selCartao.value = anteriorCartao;
+  }
+  renderizarModelosRapidos();
+  const painelExtrato = $("painel-extrato");
+  if (painelExtrato) painelExtrato.hidden = !(visao === "despesas" && pode("adicionar"));
   const blocoRec = $("bloco-recorrente");
   if (blocoRec) blocoRec.hidden = editandoId !== null;
   const dat = $("d-data"); if (dat && !dat.value) dat.value = hojeISO();
@@ -373,7 +403,7 @@ function prepararFormulario() {
   const tn = $("t-nova"); if (tn) tn.textContent = ed ? "Editar despesa" : "Nova despesa";
   const bc = $("btn-cancelar-edicao"); if (bc) bc.hidden = !ed;
 }
-on("btn-cancelar-edicao", "click", () => { editandoId = null; $("form-despesa").reset(); $("bloco-parcelas").hidden = true; prepararFormulario(); });
+on("btn-cancelar-edicao", "click", () => { editandoId = null; categoriaManual = false; $("form-despesa").reset(); limparDivisaoFormulario(); $("bloco-parcelas").hidden = true; prepararFormulario(); });
 
 // Parcelas
 on("d-pagamento", "change", () => {
@@ -417,7 +447,15 @@ on("form-despesa", "submit", async (e) => {
     motivo: $("d-motivo").value.trim(), notas: $("d-notas").value.trim(),
     categoria: $("d-categoria")?.value || "",
     vencimento: $("d-vencimento")?.value || "",
+    cartaoId: pag === "credito" ? ($("d-cartao")?.value || "") : "",
   };
+  const divisao = lerDivisaoFormulario();
+  if (divisao.erro) { $("despesa-erro").textContent = divisao.erro; return; }
+  if (divisao.partes.length && parc > 1) {
+    $("despesa-erro").textContent = "Divisão não funciona com parcelamento. Salve à vista ou sem divisão.";
+    return;
+  }
+  dados.divisao = divisao.partes;
 
   if (!ed) {
     const duplicada = despesas.some(d =>
@@ -429,6 +467,7 @@ on("form-despesa", "submit", async (e) => {
 
   overlay(true, ed ? "Salvando…" : parc > 1 ? `Salvando ${parc} parcelas…` : "Salvando…");
   try {
+    let idParaComprovante = ed ? editandoId : null;
     if (ed) {
       await apiPOST({ acao: "despesa-editar", id: editandoId, ...dados });
     } else if (parc > 1) {
@@ -437,16 +476,25 @@ on("form-despesa", "submit", async (e) => {
       const dts = gerarDatasParcelas(dados.data, parc);
       const vens = dados.vencimento ? gerarDatasParcelas(dados.vencimento, parc) : dts;
       const mot = dados.motivo || "Despesa";
-      await apiPOST({ acao: "despesa-adicionar-varias", despesas: dts.map((data, i) => ({
-        ...dados, valor: i===parc-1?ult:vp, data, vencimento: vens[i],
+      const resParc = await apiPOST({ acao: "despesa-adicionar-varias", despesas: dts.map((data, i) => ({
+        ...dados, divisao: [], valor: i===parc-1?ult:vp, data, vencimento: vens[i],
         motivo: `${mot} (${i+1}/${parc})`,
       }))});
+      idParaComprovante = resParc.ids?.[0] || null;
     } else {
-      await apiPOST({ acao: "despesa-adicionar", ...dados, recorrente: !!$("d-recorrente")?.checked });
+      const resNova = await apiPOST({ acao: "despesa-adicionar", ...dados, recorrente: !!$("d-recorrente")?.checked });
+      idParaComprovante = resNova.id || null;
+    }
+    const arquivoComp = $("d-comprovante")?.files?.[0];
+    if (arquivoComp && idParaComprovante) {
+      overlay(true, "Enviando comprovante…");
+      await enviarComprovante(idParaComprovante, arquivoComp);
     }
     await carregarDados();
     editandoId = null;
+    categoriaManual = false;
     e.target.reset();
+    limparDivisaoFormulario();
     $("bloco-parcelas").hidden = true;
     prepararFormulario();
     renderizar();
@@ -476,6 +524,21 @@ on("corpo-tabela", "click", async (e) => {
       $("d-categoria").value = d.categoria || "";
     }
     if ($("d-vencimento")) $("d-vencimento").value = d.vencimento || "";
+    categoriaManual = !!d.categoria;
+    $("bloco-parcelas").hidden = d.pagamento !== "credito";
+    if ($("d-cartao")) $("d-cartao").value = d.cartaoId || "";
+    carregarDivisaoFormulario(d.divisao || []);
+    const compAtual = $("comprovante-atual");
+    if (compAtual) {
+      compAtual.hidden = !d.comprovanteUrl;
+      compAtual.replaceChildren();
+      if (d.comprovanteUrl) {
+        const a = document.createElement("a");
+        a.href = d.comprovanteUrl; a.target = "_blank"; a.rel = "noopener";
+        a.textContent = `Comprovante atual: ${d.comprovanteNome || "abrir"}`;
+        compAtual.append(a, document.createTextNode(" (enviar outro substitui)"));
+      }
+    }
     $("painel-nova").scrollIntoView({ behavior: "smooth", block: "start" });
     return;
   }
@@ -498,6 +561,12 @@ on("corpo-tabela", "click", async (e) => {
   if (btnCo) {
     const d = despesas.find(x => x.id === btnCo.dataset.compartilhar);
     if (d) abrirModalCompartilhar(d);
+    return;
+  }
+  const btnDiv = e.target.closest("[data-divisao]");
+  if (btnDiv) {
+    const d = despesas.find(x => x.id === btnDiv.dataset.divisao);
+    if (d) abrirModalDivisao(d);
   }
 });
 
@@ -704,6 +773,19 @@ function renderizarTabela(lista) {
     if (pRm) {
       const b = document.createElement("button"); b.type="button"; b.className="btn-remover"; b.textContent="Remover"; b.dataset.remover=d.id; ac.append(b);
     }
+    if (d.comprovanteUrl) {
+      const a = document.createElement("a");
+      a.href = d.comprovanteUrl; a.target = "_blank"; a.rel = "noopener";
+      a.className = "btn-comprovante"; a.textContent = "Comprovante";
+      ac.append(a);
+    }
+    if (d.divisao?.length) {
+      const pagasDiv = d.divisao.filter(x => x.pago).length;
+      const b = document.createElement("button"); b.type="button"; b.className="btn-compartilhar";
+      b.textContent = `Divisão ${pagasDiv}/${d.divisao.length}`;
+      b.dataset.divisao = d.id;
+      ac.append(b);
+    }
     const euDono = d.dono.toLowerCase() === atual.usuario.toLowerCase();
     if ((euDono || pode("admin")) && pEd) {
       const b = document.createElement("button"); b.type="button"; b.className="btn-compartilhar";
@@ -766,7 +848,23 @@ function somarMesesFront(mes, n) {
   const total = a * 12 + (m - 1) + n;
   return `${Math.floor(total / 12)}-${String((total % 12) + 1).padStart(2, "0")}`;
 }
-function faturaDe(d) { return mesDe(d.vencimento || d.data); }
+function faturaDe(d) {
+  const cartao = d.cartaoId ? cartoes.find(c => c.id === d.cartaoId) : null;
+  if (cartao && d.data) {
+    // Compra depois do fechamento entra na fatura do mês seguinte.
+    const dia = parseInt(d.data.slice(8, 10), 10);
+    return dia <= cartao.fechamento ? mesDe(d.data) : somarMesesFront(mesDe(d.data), 1);
+  }
+  return mesDe(d.vencimento || d.data);
+}
+function vencimentoFatura(mesFatura, cartao) {
+  // Vencimento depois do fechamento cai no mesmo mês da fatura;
+  // vencimento antes do fechamento cai no mês seguinte.
+  const mesVenc = cartao.vencimento > cartao.fechamento ? mesFatura : somarMesesFront(mesFatura, 1);
+  const [a, m] = mesVenc.split("-").map(Number);
+  const dia = Math.min(cartao.vencimento, new Date(a, m, 0).getDate());
+  return `${mesVenc}-${String(dia).padStart(2, "0")}`;
+}
 function renderizarResumoMensal() {
   const caixa = $("mes-atual-rotulo"); if (!caixa || !atual) return;
   if (!mesResumo) mesResumo = mesDe(hojeISO());
@@ -788,6 +886,51 @@ function renderizarResumoMensal() {
     .filter(d => d.pagamento === "credito" && !d.pago && faturaDe(d) === mesResumo)
     .reduce((s, d) => s + d.valor, 0);
   $("mensal-fatura").textContent = moeda.format(fatura);
+  // Faturas agrupadas por cartão (ciclo de fechamento/vencimento)
+  const porCartao = {};
+  permitidas.filter(d => d.pagamento === "credito" && !d.pago && faturaDe(d) === mesResumo)
+    .forEach(d => {
+      const cartao = d.cartaoId ? cartoes.find(c => c.id === d.cartaoId) : null;
+      const chave = cartao ? cartao.nome : "Crédito sem cartão";
+      if (!porCartao[chave]) porCartao[chave] = { total: 0, cartao };
+      porCartao[chave].total += d.valor;
+    });
+  $("lista-faturas").replaceChildren(...Object.entries(porCartao)
+    .sort((a, b) => b[1].total - a[1].total)
+    .map(([nome, info]) => {
+      const li = document.createElement("li"); li.className = "dono-linha";
+      const nm = document.createElement("span"); nm.className = "dono-nome";
+      nm.textContent = info.cartao
+        ? `Fatura ${nome} (fecha dia ${info.cartao.fechamento}, vence ${formatarData(vencimentoFatura(mesResumo, info.cartao))})`
+        : nome;
+      nm.title = nm.textContent;
+      const vl = document.createElement("span"); vl.className = "dono-valor"; vl.textContent = moeda.format(info.total);
+      li.append(nm, vl); return li;
+    }));
+  // Receitas, saldo e previsão
+  const receitasMes = receitas.filter(r => mesDe(r.data) === mesResumo);
+  const totalReceitas = receitasMes.reduce((s, r) => s + r.valor, 0);
+  $("mensal-receitas").textContent = moeda.format(totalReceitas);
+  $("mensal-receitas-info").textContent = receitasMes.length ? `${receitasMes.length} receita(s)` : "nenhuma receita no mês";
+  const saldo = totalReceitas - total;
+  const elSaldo = $("mensal-saldo");
+  elSaldo.textContent = moeda.format(saldo);
+  elSaldo.classList.toggle("saldo-negativo", saldo < 0);
+  const hojeMes = mesDe(hojeISO());
+  if (mesResumo === hojeMes) {
+    const diaHoje = parseInt(hojeISO().slice(8, 10), 10);
+    const [aP, mP] = mesResumo.split("-").map(Number);
+    const diasMes = new Date(aP, mP, 0).getDate();
+    const projecaoDespesas = diaHoje > 0 ? total / diaHoje * diasMes : total;
+    const previsao = totalReceitas - projecaoDespesas;
+    const elPrev = $("mensal-previsao");
+    elPrev.textContent = moeda.format(previsao);
+    elPrev.classList.toggle("saldo-negativo", previsao < 0);
+    $("mensal-previsao-info").textContent = `despesas projetadas: ${moeda.format(projecaoDespesas)}`;
+  } else {
+    $("mensal-previsao").textContent = moeda.format(saldo);
+    $("mensal-previsao-info").textContent = mesResumo < hojeMes ? "mês fechado" : "mês futuro";
+  }
   const hoje = hojeISO();
   const em7 = somarDiasISO(hoje, 7);
   const vencendo = permitidas.filter(d => !d.pago && d.vencimento && d.vencimento >= hoje && d.vencimento <= em7);
@@ -800,14 +943,34 @@ function renderizarResumoMensal() {
   doMes.forEach(d => { const c = d.categoria || "Sem categoria"; porCategoria[c] = (porCategoria[c] || 0) + d.valor; });
   const linhas = Object.entries(porCategoria).sort((a, b) => b[1] - a[1]);
   const maior = linhas[0]?.[1] || 0;
+  const orcamentos = config.orcamentos || {};
+  // Categorias com orçamento aparecem mesmo sem gasto no mês.
+  Object.keys(orcamentos).forEach(cat => {
+    if (!linhas.some(([c]) => c === cat)) linhas.push([cat, 0]);
+  });
   $("lista-categorias").replaceChildren(...linhas.map(([categoria, soma]) => {
+    const limite = parseFloat(orcamentos[categoria]) || 0;
     const li = document.createElement("li"); li.className = "dono-linha";
     const nm = document.createElement("span"); nm.className = "dono-nome"; nm.textContent = categoria; nm.title = categoria;
     const br = document.createElement("div"); br.className = "barra";
-    const sp = document.createElement("span"); sp.style.width = (maior ? soma / maior * 100 : 0) + "%"; br.append(sp);
-    const vl = document.createElement("span"); vl.className = "dono-valor"; vl.textContent = moeda.format(soma);
+    const sp = document.createElement("span");
+    if (limite > 0) {
+      const pct = soma / limite * 100;
+      sp.style.width = Math.min(pct, 100) + "%";
+      if (pct >= 100) sp.className = "barra-estourada";
+      else if (pct >= 80) sp.className = "barra-alerta";
+    } else {
+      sp.style.width = (maior ? soma / maior * 100 : 0) + "%";
+    }
+    br.append(sp);
+    const vl = document.createElement("span"); vl.className = "dono-valor";
+    vl.textContent = limite > 0
+      ? `${moeda.format(soma)} de ${moeda.format(limite)} (${Math.round(soma / limite * 100)}%)`
+      : moeda.format(soma);
+    if (limite > 0 && soma >= limite) vl.classList.add("saldo-negativo");
     li.append(nm, br, vl); return li;
   }));
+  renderizarGraficos(permitidas, porCategoria, total);
 }
 on("mes-anterior", "click", () => { mesResumo = somarMesesFront(mesResumo || mesDe(hojeISO()), -1); renderizarResumoMensal(); });
 on("mes-seguinte", "click", () => { mesResumo = somarMesesFront(mesResumo || mesDe(hojeISO()), 1); renderizarResumoMensal(); });
@@ -933,6 +1096,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
   if (!$("modal-compartilhar").hidden) fecharModal();
   if (!$("modal-permissoes").hidden) fecharModalPermissoes();
+  if (!$("modal-divisao").hidden) fecharModalDivisao();
 });
 on("modal-compartilhar","click", e => { if (e.target === $("modal-compartilhar")) fecharModal(); });
 on("modal-salvar", "click", async () => {
@@ -971,6 +1135,7 @@ function renderizarConfig() {
   // Donos e categorias cadastrados
   renderizarListaDonos();
   renderizarListaCategorias();
+  renderizarConfigNovas();
 
   // Lista de usuários em cards
   const lista = $("lista-usuarios-config"); if (!lista) return;
@@ -1282,6 +1447,866 @@ on("form-usuario","submit", async e => {
 on("btn-alterar-url","click", mostrarTelaUrl);
 
 // ==========================================================================
+// GRÁFICOS (SVG próprio, sem biblioteca externa)
+// ==========================================================================
+function renderizarGraficos(permitidas, porCategoria, totalMes) {
+  const caixaMeses = $("grafico-meses");
+  if (caixaMeses) {
+    const meses = Array.from({ length: 6 }, (_, i) => somarMesesFront(mesResumo, i - 5));
+    const dados = meses.map(mes => ({
+      mes,
+      despesas: permitidas.filter(d => mesDe(d.data) === mes).reduce((s, d) => s + d.valor, 0),
+      receitas: receitas.filter(r => mesDe(r.data) === mes).reduce((s, r) => s + r.valor, 0),
+    }));
+    const maximo = Math.max(1, ...dados.flatMap(d => [d.despesas, d.receitas]));
+    const largura = 360, altura = 170, base = 140, topo = 18;
+    const grupoLargura = largura / 6;
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    svg.setAttribute("viewBox", `0 0 ${largura} ${altura}`);
+    svg.setAttribute("class", "grafico-svg");
+    svg.setAttribute("role", "img");
+    svg.setAttribute("aria-label", "Gráfico de despesas e receitas dos últimos 6 meses");
+    const el = (tag, attrs, texto) => {
+      const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
+      Object.entries(attrs).forEach(([k, v]) => n.setAttribute(k, v));
+      if (texto) n.textContent = texto;
+      return n;
+    };
+    svg.append(el("line", { x1: 0, y1: base, x2: largura, y2: base, class: "grafico-eixo" }));
+    dados.forEach((d, i) => {
+      const xGrupo = i * grupoLargura;
+      const altD = (d.despesas / maximo) * (base - topo);
+      const altR = (d.receitas / maximo) * (base - topo);
+      const barraD = el("rect", { x: xGrupo + 8, y: base - altD, width: 16, height: altD, class: "grafico-barra-despesa", rx: 3 });
+      const titD = el("title", {}, `${d.mes} despesas: ${moeda.format(d.despesas)}`);
+      barraD.append(titD);
+      const barraR = el("rect", { x: xGrupo + 27, y: base - altR, width: 16, height: altR, class: "grafico-barra-receita", rx: 3 });
+      barraR.append(el("title", {}, `${d.mes} receitas: ${moeda.format(d.receitas)}`));
+      const [a, m] = d.mes.split("-").map(Number);
+      const rotulo = new Date(a, m - 1, 1).toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+      svg.append(barraD, barraR, el("text", { x: xGrupo + grupoLargura / 2, y: base + 18, class: "grafico-rotulo", "text-anchor": "middle" }, rotulo));
+    });
+    caixaMeses.replaceChildren(svg);
+  }
+  const caixaCats = $("grafico-categorias");
+  if (caixaCats) {
+    const linhas = Object.entries(porCategoria).sort((a, b) => b[1] - a[1]);
+    if (!linhas.length || totalMes <= 0) {
+      caixaCats.replaceChildren(Object.assign(document.createElement("p"), { className: "dica", textContent: "Sem despesas neste mês." }));
+    } else {
+      caixaCats.replaceChildren(...linhas.map(([categoria, soma]) => {
+        const pct = soma / totalMes * 100;
+        const linha = document.createElement("div"); linha.className = "grafico-cat-linha";
+        const nm = document.createElement("span"); nm.className = "dono-nome"; nm.textContent = categoria; nm.title = categoria;
+        const br = document.createElement("div"); br.className = "barra";
+        const sp = document.createElement("span"); sp.style.width = pct + "%"; br.append(sp);
+        const vl = document.createElement("span"); vl.className = "dono-valor";
+        vl.textContent = `${moeda.format(soma)} (${Math.round(pct)}%)`;
+        linha.append(nm, br, vl);
+        return linha;
+      }));
+    }
+  }
+}
+
+// ==========================================================================
+// RECEITAS
+// ==========================================================================
+function prepararFormularioReceita() {
+  const sel = $("r-dono");
+  if (sel) {
+    const anterior = sel.value;
+    sel.replaceChildren(new Option("Selecione o dono", ""));
+    donosCadastrados.forEach(n => sel.append(new Option(n, n)));
+    if (!pode("ver")) { sel.value = atual.usuario; sel.disabled = true; }
+    else { sel.disabled = false; if (donosCadastrados.includes(anterior)) sel.value = anterior; }
+  }
+  const selCat = $("r-categoria");
+  if (selCat) {
+    const anterior = selCat.value;
+    selCat.replaceChildren(new Option("Sem categoria", ""));
+    categoriasCadastradas.forEach(n => selCat.append(new Option(n, n)));
+    if (categoriasCadastradas.includes(anterior)) selCat.value = anterior;
+  }
+  const dat = $("r-data"); if (dat && !dat.value) dat.value = hojeISO();
+  const ed = editandoReceitaId !== null;
+  $("btn-salvar-receita").textContent = ed ? "Salvar alterações" : "Adicionar receita";
+  $("t-nova-receita").textContent = ed ? "Editar receita" : "Nova receita";
+  $("btn-cancelar-receita").hidden = !ed;
+}
+function renderizarReceitas() {
+  const corpo = $("corpo-receitas"); if (!corpo) return;
+  const ordenadas = [...receitas].sort((a, b) => (b.data || "").localeCompare(a.data || ""));
+  $("receitas-vazio").hidden = ordenadas.length > 0;
+  const totalMesAtual = receitas.filter(r => mesDe(r.data) === mesDe(hojeISO()))
+    .reduce((s, r) => s + r.valor, 0);
+  $("receitas-total").textContent = `Receitas deste mês: ${moeda.format(totalMesAtual)}`;
+  corpo.replaceChildren(...ordenadas.map(r => {
+    const tr = document.createElement("tr");
+    tr.append(
+      td(formatarData(r.data), "data", "Data"),
+      td(r.dono, "", "Dono"),
+      td(r.categoria || "—", "", "Categoria"),
+      td(r.descricao || "—", "", "Descrição"),
+      td(moeda.format(r.valor), "num", "Valor"),
+    );
+    const ac = document.createElement("td"); ac.className = "acoes-linha";
+    if (pode("editar")) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "btn-editar";
+      b.textContent = "Editar"; b.dataset.editarReceita = r.id; ac.append(b);
+    }
+    if (pode("remover")) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "btn-remover";
+      b.textContent = "Remover"; b.dataset.removerReceita = r.id; ac.append(b);
+    }
+    tr.append(ac);
+    return tr;
+  }));
+}
+on("form-receita", "submit", async (e) => {
+  e.preventDefault();
+  const ed = editandoReceitaId !== null;
+  if (ed ? !pode("editar") : !pode("adicionar")) return;
+  const valor = parseFloat($("r-valor").value);
+  if (!(valor > 0)) { $("receita-erro").textContent = "Informe um valor maior que zero."; return; }
+  const dados = {
+    valor: Math.round(valor * 100) / 100,
+    dono: pode("ver") ? $("r-dono").value.trim() : atual.usuario,
+    data: $("r-data").value,
+    descricao: $("r-descricao").value.trim(),
+    categoria: $("r-categoria").value || "",
+  };
+  overlay(true, "Salvando receita…");
+  try {
+    if (ed) await apiPOST({ acao: "receita-editar", id: editandoReceitaId, ...dados });
+    else await apiPOST({ acao: "receita-adicionar", ...dados });
+    await carregarDados();
+    editandoReceitaId = null;
+    e.target.reset();
+    prepararFormularioReceita();
+    renderizarReceitas();
+    renderizarResumoMensal();
+  } catch (err) {
+    $("receita-erro").textContent = err.message || "Erro ao salvar receita.";
+  } finally { overlay(false); }
+});
+on("btn-cancelar-receita", "click", () => {
+  editandoReceitaId = null;
+  $("form-receita").reset();
+  prepararFormularioReceita();
+});
+on("corpo-receitas", "click", async (e) => {
+  const btnEd = e.target.closest("[data-editar-receita]");
+  if (btnEd) {
+    const r = receitas.find(x => x.id === btnEd.dataset.editarReceita);
+    if (!r) return;
+    editandoReceitaId = r.id;
+    prepararFormularioReceita();
+    $("r-valor").value = r.valor;
+    $("r-dono").value = r.dono;
+    $("r-data").value = r.data || "";
+    $("r-descricao").value = r.descricao || "";
+    if (r.categoria && !categoriasCadastradas.includes(r.categoria)) {
+      $("r-categoria").append(new Option(r.categoria, r.categoria));
+    }
+    $("r-categoria").value = r.categoria || "";
+    return;
+  }
+  const btnRm = e.target.closest("[data-remover-receita]");
+  if (btnRm && pode("remover")) {
+    if (!confirm("Remover esta receita?")) return;
+    overlay(true, "Removendo…");
+    try {
+      await apiPOST({ acao: "receita-remover", id: btnRm.dataset.removerReceita });
+      await carregarDados();
+      renderizarReceitas();
+      renderizarResumoMensal();
+    } catch (err) { alert(err.message || "Erro ao remover."); }
+    finally { overlay(false); }
+  }
+});
+
+// ==========================================================================
+// HISTÓRICO
+// ==========================================================================
+function renderizarHistorico() {
+  const lista = $("lista-historico"); if (!lista) return;
+  $("historico-vazio").hidden = historico.length > 0;
+  lista.replaceChildren(...historico.map(h => {
+    const li = document.createElement("li"); li.className = "historico-item";
+    const quando = h.quando ? new Date(h.quando) : null;
+    const quandoTxt = quando && !isNaN(quando)
+      ? quando.toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })
+      : "";
+    const info = document.createElement("span");
+    info.textContent = `${h.usuario || "Alguém"} — ${h.resumo}`;
+    const meta = document.createElement("span"); meta.className = "dica"; meta.textContent = quandoTxt;
+    li.append(info, meta);
+    return li;
+  }));
+}
+
+// ==========================================================================
+// MODELOS RÁPIDOS + AUTO-CATEGORIZAÇÃO
+// ==========================================================================
+function renderizarModelosRapidos() {
+  const bloco = $("bloco-modelos");
+  const lista = $("lista-modelos");
+  if (!bloco || !lista) return;
+  bloco.hidden = modelos.length === 0 || editandoId !== null;
+  lista.replaceChildren(...modelos.map(m => {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "modelo-chip"; b.textContent = m.nome;
+    b.dataset.modelo = m.id;
+    return b;
+  }));
+}
+on("lista-modelos", "click", (e) => {
+  const btn = e.target.closest("[data-modelo]");
+  if (!btn) return;
+  const m = modelos.find(x => x.id === btn.dataset.modelo);
+  if (!m) return;
+  if (m.valor) $("d-valor").value = m.valor;
+  if (m.dono && pode("ver") && donosCadastrados.includes(m.dono)) $("d-dono").value = m.dono;
+  if (m.pagamento) {
+    $("d-pagamento").value = m.pagamento;
+    $("bloco-parcelas").hidden = m.pagamento !== "credito";
+  }
+  if (m.categoria && categoriasCadastradas.includes(m.categoria)) {
+    $("d-categoria").value = m.categoria;
+    categoriaManual = true;
+  }
+  $("d-motivo").value = m.motivo || m.nome;
+  $("d-notas").value = m.notas || "";
+  if (!$("d-data").value) $("d-data").value = hojeISO();
+  $("d-valor").focus();
+});
+on("btn-salvar-modelo", "click", async () => {
+  const nome = prompt("Nome do modelo rápido (ex.: Mercado):", $("d-motivo").value.trim());
+  if (!nome || !nome.trim()) return;
+  overlay(true, "Salvando modelo…");
+  try {
+    await apiPOST({
+      acao: "modelo-criar", nome: nome.trim(),
+      valor: parseFloat($("d-valor").value) || 0,
+      dono: pode("ver") ? $("d-dono").value : atual.usuario,
+      categoria: $("d-categoria").value || "",
+      pagamento: $("d-pagamento").value || "",
+      motivo: $("d-motivo").value.trim(),
+      notas: $("d-notas").value.trim(),
+    });
+    await carregarDados();
+    renderizarModelosRapidos();
+  } catch (err) { alert(err.message || "Erro ao salvar modelo."); }
+  finally { overlay(false); }
+});
+
+function normalizarComparacao(v) {
+  return String(v || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+function categoriaSugerida(motivo) {
+  const textoMotivo = normalizarComparacao(motivo);
+  if (!textoMotivo) return "";
+  const regra = (config.regras || []).find(r =>
+    r.palavra && textoMotivo.includes(normalizarComparacao(r.palavra)) &&
+    categoriasCadastradas.includes(r.categoria));
+  return regra ? regra.categoria : "";
+}
+on("d-motivo", "input", () => {
+  if (categoriaManual) return;
+  const sugerida = categoriaSugerida($("d-motivo").value);
+  if (sugerida) $("d-categoria").value = sugerida;
+});
+on("d-categoria", "change", () => { categoriaManual = true; });
+
+// ==========================================================================
+// DIVISÃO DA DESPESA (formulário + modal de acompanhamento)
+// ==========================================================================
+function linhaDivisaoFormulario(parte) {
+  parte = parte || { nome: "", valor: "", pago: false };
+  const linha = document.createElement("div"); linha.className = "divisao-linha";
+  const nome = document.createElement("input");
+  nome.type = "text"; nome.placeholder = "Nome"; nome.className = "divisao-nome";
+  nome.value = parte.nome || ""; nome.maxLength = 80;
+  const valor = document.createElement("input");
+  valor.type = "number"; valor.step = "0.01"; valor.min = "0.01"; valor.inputMode = "decimal";
+  valor.placeholder = "Valor"; valor.className = "divisao-valor";
+  valor.value = parte.valor || "";
+  const pagoLbl = document.createElement("label"); pagoLbl.className = "divisao-pago";
+  const pago = document.createElement("input");
+  pago.type = "checkbox"; pago.className = "divisao-pago-check"; pago.checked = !!parte.pago;
+  pagoLbl.append(pago, document.createTextNode("pagou"));
+  const remover = document.createElement("button");
+  remover.type = "button"; remover.className = "btn-remover-dono"; remover.textContent = "✕";
+  remover.title = "Remover pessoa";
+  remover.addEventListener("click", () => { linha.remove(); atualizarInfoDivisao(); });
+  nome.addEventListener("input", atualizarInfoDivisao);
+  valor.addEventListener("input", atualizarInfoDivisao);
+  linha.append(nome, valor, pagoLbl, remover);
+  return linha;
+}
+function atualizarInfoDivisao() {
+  const info = $("divisao-info"); if (!info) return;
+  const partes = [...document.querySelectorAll("#lista-divisao .divisao-linha")];
+  const soma = partes.reduce((s, l) => s + (parseFloat(l.querySelector(".divisao-valor").value) || 0), 0);
+  const total = parseFloat($("d-valor").value) || 0;
+  info.textContent = partes.length
+    ? `Soma da divisão: ${moeda.format(soma)} de ${moeda.format(total)}${Math.abs(soma - total) <= 0.01 ? " ✓" : " (precisa fechar o total)"}`
+    : "";
+}
+function limparDivisaoFormulario() {
+  const chk = $("d-dividir"); if (chk) chk.checked = false;
+  const bloco = $("bloco-divisao"); if (bloco) bloco.hidden = true;
+  const lista = $("lista-divisao"); if (lista) lista.replaceChildren();
+  const info = $("divisao-info"); if (info) info.textContent = "";
+  const comp = $("comprovante-atual"); if (comp) comp.hidden = true;
+}
+function carregarDivisaoFormulario(partes) {
+  limparDivisaoFormulario();
+  if (!partes.length) return;
+  $("d-dividir").checked = true;
+  $("bloco-divisao").hidden = false;
+  $("lista-divisao").replaceChildren(...partes.map(linhaDivisaoFormulario));
+  atualizarInfoDivisao();
+}
+function lerDivisaoFormulario() {
+  if (!$("d-dividir")?.checked) return { partes: [] };
+  const linhas = [...document.querySelectorAll("#lista-divisao .divisao-linha")];
+  const partes = linhas.map(l => ({
+    nome: l.querySelector(".divisao-nome").value.trim(),
+    valor: Math.round((parseFloat(l.querySelector(".divisao-valor").value) || 0) * 100) / 100,
+    pago: l.querySelector(".divisao-pago-check").checked,
+  })).filter(p => p.nome || p.valor > 0);
+  if (!partes.length) return { partes: [] };
+  if (partes.some(p => !p.nome || !(p.valor > 0))) {
+    return { erro: "Na divisão, informe nome e valor de cada pessoa." };
+  }
+  const total = Math.round((parseFloat($("d-valor").value) || 0) * 100) / 100;
+  const soma = Math.round(partes.reduce((s, p) => s + p.valor, 0) * 100) / 100;
+  if (Math.abs(soma - total) > 0.01) {
+    return { erro: `A soma da divisão (${moeda.format(soma)}) precisa ser igual ao valor da despesa (${moeda.format(total)}).` };
+  }
+  return { partes };
+}
+on("d-dividir", "change", () => {
+  const ativo = $("d-dividir").checked;
+  $("bloco-divisao").hidden = !ativo;
+  if (ativo && !$("lista-divisao").children.length) {
+    $("lista-divisao").append(linhaDivisaoFormulario({ nome: atual?.usuario || "" }), linhaDivisaoFormulario());
+    dividirIgual();
+  }
+  atualizarInfoDivisao();
+});
+on("btn-divisao-adicionar", "click", () => {
+  $("lista-divisao").append(linhaDivisaoFormulario());
+  atualizarInfoDivisao();
+});
+function dividirIgual() {
+  const linhas = [...document.querySelectorAll("#lista-divisao .divisao-linha")];
+  const total = parseFloat($("d-valor").value) || 0;
+  if (!linhas.length || total <= 0) return;
+  const cada = Math.round(total / linhas.length * 100) / 100;
+  linhas.forEach((l, i) => {
+    l.querySelector(".divisao-valor").value =
+      i === linhas.length - 1 ? Math.round((total - cada * (linhas.length - 1)) * 100) / 100 : cada;
+  });
+  atualizarInfoDivisao();
+}
+on("btn-divisao-igual", "click", dividirIgual);
+on("d-valor", "input", atualizarInfoDivisao);
+
+let _divisaoDespesaId = null;
+function abrirModalDivisao(d) {
+  _divisaoDespesaId = d.id;
+  $("modal-divisao-info").textContent =
+    `${d.motivo || "Despesa"} · ${moeda.format(d.valor)} — marque quem já pagou a parte.`;
+  const lista = $("modal-divisao-lista");
+  lista.replaceChildren(...(d.divisao || []).map((parte, i) => {
+    const li = document.createElement("li");
+    li.classList.toggle("selecionado", !!parte.pago);
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = !!parte.pago; cb.disabled = !pode("editar");
+    const nm = document.createElement("span");
+    nm.textContent = `${parte.nome} — ${moeda.format(parte.valor)}${parte.pago ? " (pagou)" : ""}`;
+    li.append(cb, nm);
+    li.addEventListener("click", async () => {
+      if (!pode("editar")) return;
+      const atualDespesa = despesas.find(x => x.id === _divisaoDespesaId);
+      if (!atualDespesa) return;
+      const novaDivisao = atualDespesa.divisao.map((p, j) =>
+        j === i ? { ...p, pago: !p.pago } : p);
+      overlay(true, "Salvando divisão…");
+      try {
+        await apiPOST({ acao: "despesa-divisao-salvar", id: _divisaoDespesaId, divisao: novaDivisao });
+        await carregarDados();
+        renderizar();
+        const atualizada = despesas.find(x => x.id === _divisaoDespesaId);
+        if (atualizada) abrirModalDivisao(atualizada);
+      } catch (err) { alert(err.message || "Erro ao salvar divisão."); }
+      finally { overlay(false); }
+    });
+    return li;
+  }));
+  $("modal-divisao").hidden = false;
+  $("modal-divisao-fechar")?.focus();
+}
+function fecharModalDivisao() {
+  $("modal-divisao").hidden = true;
+  _divisaoDespesaId = null;
+}
+on("modal-divisao-fechar", "click", fecharModalDivisao);
+on("modal-divisao", "click", e => { if (e.target === $("modal-divisao")) fecharModalDivisao(); });
+
+// ==========================================================================
+// COMPROVANTE (upload para o Google Drive via Apps Script)
+// ==========================================================================
+async function enviarComprovante(despesaId, arquivo) {
+  if (arquivo.size > 5 * 1024 * 1024) throw new Error("Comprovante maior que 5 MB.");
+  const base64 = await new Promise((resolve, reject) => {
+    const leitor = new FileReader();
+    leitor.onload = () => resolve(String(leitor.result).split(",")[1] || "");
+    leitor.onerror = () => reject(new Error("Não consegui ler o arquivo do comprovante."));
+    leitor.readAsDataURL(arquivo);
+  });
+  await apiPOST({
+    acao: "despesa-comprovante", id: despesaId,
+    nome: arquivo.name, tipo: arquivo.type || "image/jpeg", base64,
+  });
+}
+
+// ==========================================================================
+// RELATÓRIO MENSAL (CSV + PDF via impressão)
+// ==========================================================================
+function dadosDoMesRelatorio() {
+  const permitidas = despesasPermitidas();
+  return {
+    despesasMes: permitidas.filter(d => mesDe(d.data) === mesResumo)
+      .sort((a, b) => (a.data || "").localeCompare(b.data || "")),
+    receitasMes: receitas.filter(r => mesDe(r.data) === mesResumo)
+      .sort((a, b) => (a.data || "").localeCompare(b.data || "")),
+  };
+}
+function csvCelula(v) {
+  const textoCsv = String(v ?? "");
+  return /[";\n]/.test(textoCsv) ? `"${textoCsv.replace(/"/g, '""')}"` : textoCsv;
+}
+function numeroCSV(v) { return v.toFixed(2).replace(".", ","); }
+on("btn-relatorio-csv", "click", () => {
+  const { despesasMes, receitasMes } = dadosDoMesRelatorio();
+  const linhas = [["Tipo", "Data", "Dono", "Categoria", "Descrição", "Pagamento", "Pago", "Valor"]];
+  despesasMes.forEach(d => linhas.push([
+    "Despesa", formatarData(d.data), d.dono, d.categoria || "", d.motivo || "",
+    PAGAMENTOS[d.pagamento] || "", d.pago ? "Sim" : "Não", numeroCSV(d.valor),
+  ]));
+  receitasMes.forEach(r => linhas.push([
+    "Receita", formatarData(r.data), r.dono, r.categoria || "", r.descricao || "", "", "", numeroCSV(r.valor),
+  ]));
+  const totalD = despesasMes.reduce((s, d) => s + d.valor, 0);
+  const totalR = receitasMes.reduce((s, r) => s + r.valor, 0);
+  linhas.push([]);
+  linhas.push(["Total despesas", "", "", "", "", "", "", numeroCSV(totalD)]);
+  linhas.push(["Total receitas", "", "", "", "", "", "", numeroCSV(totalR)]);
+  linhas.push(["Saldo", "", "", "", "", "", "", numeroCSV(totalR - totalD)]);
+  const porCategoria = {};
+  despesasMes.forEach(d => { const c = d.categoria || "Sem categoria"; porCategoria[c] = (porCategoria[c] || 0) + d.valor; });
+  linhas.push([]);
+  linhas.push(["Totais por categoria"]);
+  Object.entries(porCategoria).sort((a, b) => b[1] - a[1])
+    .forEach(([cat, soma]) => linhas.push([cat, "", "", "", "", "", "", numeroCSV(soma)]));
+  const conteudo = "\uFEFF" + linhas.map(l => l.map(csvCelula).join(";")).join("\r\n");
+  const blob = new Blob([conteudo], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `relatorio-${mesResumo}.csv`;
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+});
+on("btn-relatorio-pdf", "click", () => {
+  const { despesasMes, receitasMes } = dadosDoMesRelatorio();
+  const [ano, mes] = mesResumo.split("-").map(Number);
+  const tituloMes = new Date(ano, mes - 1, 1)
+    .toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  const totalD = despesasMes.reduce((s, d) => s + d.valor, 0);
+  const totalR = receitasMes.reduce((s, r) => s + r.valor, 0);
+  const porCategoria = {};
+  despesasMes.forEach(d => { const c = d.categoria || "Sem categoria"; porCategoria[c] = (porCategoria[c] || 0) + d.valor; });
+  const secao = $("relatorio-impressao");
+  const esc = (v) => String(v ?? "").replace(/[&<>"']/g, c =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  secao.innerHTML = `
+    <h1>Web finance — Relatório de ${esc(tituloMes)}</h1>
+    <p>Receitas: <strong>${moeda.format(totalR)}</strong> ·
+       Despesas: <strong>${moeda.format(totalD)}</strong> ·
+       Saldo: <strong>${moeda.format(totalR - totalD)}</strong></p>
+    <h2>Totais por categoria</h2>
+    <table><thead><tr><th>Categoria</th><th class="num">Total</th></tr></thead><tbody>
+      ${Object.entries(porCategoria).sort((a, b) => b[1] - a[1])
+        .map(([cat, soma]) => `<tr><td>${esc(cat)}</td><td class="num">${moeda.format(soma)}</td></tr>`).join("")}
+    </tbody></table>
+    <h2>Despesas</h2>
+    <table><thead><tr><th>Data</th><th>Dono</th><th>Categoria</th><th>Motivo</th><th>Pagamento</th><th class="num">Valor</th></tr></thead><tbody>
+      ${despesasMes.map(d => `<tr><td>${formatarData(d.data)}</td><td>${esc(d.dono)}</td><td>${esc(d.categoria || "—")}</td><td>${esc(d.motivo || "—")}</td><td>${esc(PAGAMENTOS[d.pagamento] || "—")}</td><td class="num">${moeda.format(d.valor)}</td></tr>`).join("")}
+    </tbody></table>
+    <h2>Receitas</h2>
+    <table><thead><tr><th>Data</th><th>Dono</th><th>Categoria</th><th>Descrição</th><th class="num">Valor</th></tr></thead><tbody>
+      ${receitasMes.map(r => `<tr><td>${formatarData(r.data)}</td><td>${esc(r.dono)}</td><td>${esc(r.categoria || "—")}</td><td>${esc(r.descricao || "—")}</td><td class="num">${moeda.format(r.valor)}</td></tr>`).join("")}
+    </tbody></table>`;
+  secao.hidden = false;
+  window.print();
+  setTimeout(() => { secao.hidden = true; }, 500);
+});
+
+// ==========================================================================
+// IMPORTAR EXTRATO CSV DO BANCO
+// ==========================================================================
+let extratoItens = [];
+function parseValorBR(v) {
+  let t = String(v || "").trim().replace(/R\$\s*/gi, "").replace(/\s/g, "");
+  if (!t) return NaN;
+  const negativo = t.startsWith("-") || /^\(.*\)$/.test(t);
+  t = t.replace(/[()]/g, "").replace(/^-/, "").replace(/^\+/, "");
+  if (t.includes(",")) t = t.replace(/\./g, "").replace(",", ".");
+  const n = parseFloat(t);
+  return isNaN(n) ? NaN : (negativo ? -n : n);
+}
+function parseDataExtrato(v) {
+  const t = String(v || "").trim();
+  let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+  m = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})/);
+  if (m) {
+    const ano = m[3].length === 2 ? "20" + m[3] : m[3];
+    return `${ano}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+  }
+  return "";
+}
+function dividirLinhaCSV(linha, delimitador) {
+  const campos = [];
+  let atualCampo = "", dentroAspas = false;
+  for (let i = 0; i < linha.length; i++) {
+    const c = linha[i];
+    if (dentroAspas) {
+      if (c === '"') {
+        if (linha[i + 1] === '"') { atualCampo += '"'; i++; }
+        else dentroAspas = false;
+      } else atualCampo += c;
+    } else if (c === '"') dentroAspas = true;
+    else if (c === delimitador) { campos.push(atualCampo); atualCampo = ""; }
+    else atualCampo += c;
+  }
+  campos.push(atualCampo);
+  return campos.map(c => c.trim());
+}
+function analisarExtrato(textoCsv) {
+  const linhas = textoCsv.split(/\r?\n/).filter(l => l.trim());
+  if (!linhas.length) return [];
+  const delimitador = (linhas[0].match(/;/g) || []).length >= (linhas[0].match(/,/g) || []).length ? ";" : ",";
+  const cabecalho = dividirLinhaCSV(linhas[0], delimitador).map(c => normalizarComparacao(c));
+  const idxData = cabecalho.findIndex(c => c.includes("data") || c.includes("date"));
+  const idxDesc = cabecalho.findIndex(c => /descricao|description|historico|lancamento|memo|detalhe|title/.test(c));
+  const idxValor = cabecalho.findIndex(c => /valor|montante|amount/.test(c));
+  const temCabecalho = idxData >= 0 && idxValor >= 0;
+  const itens = [];
+  linhas.slice(temCabecalho ? 1 : 0).forEach(linha => {
+    const campos = dividirLinhaCSV(linha, delimitador);
+    let data = "", descricao = "", valor = NaN;
+    if (temCabecalho) {
+      data = parseDataExtrato(campos[idxData]);
+      descricao = idxDesc >= 0 ? campos[idxDesc] : campos.filter((_, i) => i !== idxData && i !== idxValor).join(" ");
+      valor = parseValorBR(campos[idxValor]);
+    } else {
+      // Sem cabeçalho: procura data e valor em qualquer coluna.
+      campos.forEach(campo => {
+        if (!data && parseDataExtrato(campo)) data = parseDataExtrato(campo);
+        else if (isNaN(valor) && /^-?\(?R?\$?\s*[\d.]+,\d{2}\)?$/.test(campo.trim())) valor = parseValorBR(campo);
+        else if (campo.length > descricao.length) descricao = campo;
+      });
+    }
+    if (!data || isNaN(valor) || valor === 0 || !descricao) return;
+    itens.push({ data, descricao: descricao.trim(), valor });
+  });
+  return itens;
+}
+on("arquivo-extrato", "change", async (e) => {
+  const arquivo = e.target.files?.[0];
+  if (!arquivo) return;
+  const textoCsv = await arquivo.text();
+  const brutos = analisarExtrato(textoCsv);
+  extratoItens = brutos.map(item => {
+    const ehSaida = item.valor < 0;
+    const valor = Math.abs(Math.round(item.valor * 100) / 100);
+    const duplicada = despesas.some(d =>
+      d.valor === valor && d.data === item.data &&
+      normalizarComparacao(d.motivo) === normalizarComparacao(item.descricao));
+    return {
+      ...item, valor, ehSaida, duplicada,
+      categoria: categoriaSugerida(item.descricao),
+      selecionado: ehSaida && !duplicada,
+    };
+  });
+  const corpo = $("extrato-corpo");
+  corpo.replaceChildren(...extratoItens.map((item, i) => {
+    const tr = document.createElement("tr");
+    const tc = document.createElement("td"); tc.dataset.label = "Importar";
+    const cb = document.createElement("input");
+    cb.type = "checkbox"; cb.checked = item.selecionado; cb.disabled = !item.ehSaida;
+    cb.addEventListener("change", () => { extratoItens[i].selecionado = cb.checked; atualizarInfoExtrato(); });
+    tc.append(cb);
+    tr.append(tc,
+      td(formatarData(item.data), "data", "Data"),
+      td(item.descricao, "", "Descrição"),
+      td(item.categoria || "—", "", "Categoria sugerida"),
+      td(moeda.format(item.valor), "num", "Valor"),
+      td(!item.ehSaida ? "entrada (ignorada)" : item.duplicada ? "provável duplicado" : "", "", "Aviso"));
+    return tr;
+  }));
+  $("extrato-previa").hidden = extratoItens.length === 0;
+  if (!extratoItens.length) alert("Não encontrei linhas válidas nesse CSV. Confira se é o extrato exportado do banco.");
+  atualizarInfoExtrato();
+});
+function atualizarInfoExtrato() {
+  const sel = extratoItens.filter(i => i.selecionado);
+  const info = $("extrato-info");
+  if (info) info.textContent = `${sel.length} de ${extratoItens.length} linha(s) selecionada(s) · total ${moeda.format(sel.reduce((s, i) => s + i.valor, 0))}`;
+}
+on("btn-extrato-importar", "click", async () => {
+  const sel = extratoItens.filter(i => i.selecionado);
+  if (!sel.length) { alert("Selecione ao menos uma linha para importar."); return; }
+  if (!confirm(`Importar ${sel.length} despesa(s) do extrato?`)) return;
+  overlay(true, "Importando extrato…");
+  try {
+    const res = await apiPOST({
+      acao: "extrato-importar",
+      pagamento: $("extrato-pagamento").value,
+      dono: pode("ver") ? ($("d-dono").value || atual.usuario) : atual.usuario,
+      itens: sel.map(i => ({ data: i.data, descricao: i.descricao, valor: i.valor, categoria: i.categoria })),
+    });
+    await carregarDados();
+    renderizar();
+    $("extrato-previa").hidden = true;
+    $("arquivo-extrato").value = "";
+    extratoItens = [];
+    alert(`Importação concluída: ${res.importadas} despesa(s) importada(s), ${res.duplicadas} duplicada(s) ignorada(s).`);
+  } catch (err) { alert(err.message || "Erro ao importar extrato."); }
+  finally { overlay(false); }
+});
+
+// ==========================================================================
+// CONFIGURAÇÕES NOVAS (orçamento, regras, cartões, modelos, lembretes)
+// ==========================================================================
+async function salvarConfigCompleta() {
+  const res = await apiPOST({ acao: "config-salvar", config });
+  config = { ...OBRIG_PADRAO, ...res.config, valor: true };
+  donosCadastrados = Array.isArray(res.config?.donos) ? res.config.donos : donosCadastrados;
+  categoriasCadastradas = Array.isArray(res.config?.categorias) ? res.config.categorias : categoriasCadastradas;
+  return res;
+}
+function renderizarConfigNovas() {
+  // Orçamentos
+  const caixaOrc = $("lista-orcamentos");
+  if (caixaOrc) {
+    caixaOrc.replaceChildren(...categoriasCadastradas.map(cat => {
+      const linha = document.createElement("div"); linha.className = "orcamento-linha";
+      const lbl = document.createElement("label"); lbl.textContent = cat;
+      const inp = document.createElement("input");
+      inp.type = "number"; inp.step = "0.01"; inp.min = "0"; inp.inputMode = "decimal";
+      inp.placeholder = "Sem limite"; inp.dataset.orcamentoCategoria = cat;
+      const atualLimite = parseFloat((config.orcamentos || {})[cat]);
+      if (atualLimite > 0) inp.value = atualLimite;
+      linha.append(lbl, inp);
+      return linha;
+    }));
+  }
+  // Regras
+  const listaRegras = $("lista-regras");
+  if (listaRegras) {
+    const regras = config.regras || [];
+    if (!regras.length) {
+      listaRegras.replaceChildren(Object.assign(document.createElement("p"), { className: "dica", textContent: "Nenhuma regra cadastrada." }));
+    } else {
+      listaRegras.replaceChildren(...regras.map((r, i) => {
+        const li = document.createElement("li"); li.className = "dono-config-item";
+        const sp = document.createElement("span");
+        sp.textContent = `"${r.palavra}" → ${r.categoria}`;
+        const bt = document.createElement("button");
+        bt.type = "button"; bt.className = "btn-remover-dono"; bt.textContent = "✕";
+        bt.title = "Remover regra";
+        bt.addEventListener("click", async () => {
+          overlay(true, "Removendo regra…");
+          try {
+            config.regras = (config.regras || []).filter((_, j) => j !== i);
+            await salvarConfigCompleta();
+            renderizarConfigNovas();
+          } catch (err) { alert(err.message || "Erro ao remover regra."); }
+          finally { overlay(false); }
+        });
+        li.append(sp, bt);
+        return li;
+      }));
+    }
+  }
+  const selRegraCat = $("nova-regra-categoria");
+  if (selRegraCat) {
+    selRegraCat.replaceChildren(...categoriasCadastradas.map(n => new Option(n, n)));
+  }
+  // Cartões
+  const listaCartoes = $("lista-cartoes-config");
+  if (listaCartoes) {
+    if (!cartoes.length) {
+      listaCartoes.replaceChildren(Object.assign(document.createElement("p"), { className: "dica", textContent: "Nenhum cartão cadastrado ainda." }));
+    } else {
+      listaCartoes.replaceChildren(...cartoes.map(c => {
+        const li = document.createElement("li"); li.className = "dono-config-item";
+        const sp = document.createElement("span");
+        sp.textContent = `${c.nome} — fecha dia ${c.fechamento}, vence dia ${c.vencimento}`;
+        const btEd = document.createElement("button");
+        btEd.type = "button"; btEd.className = "btn-editar"; btEd.textContent = "Editar";
+        btEd.addEventListener("click", async () => {
+          const nome = prompt("Nome do cartão:", c.nome);
+          if (!nome) return;
+          const fechamento = parseInt(prompt("Dia de fechamento (1 a 31):", c.fechamento), 10);
+          const vencimento = parseInt(prompt("Dia de vencimento (1 a 31):", c.vencimento), 10);
+          overlay(true, "Salvando cartão…");
+          try {
+            await apiPOST({ acao: "cartao-editar", id: c.id, nome, fechamento, vencimento });
+            await carregarDados();
+            renderizarConfigNovas();
+            prepararFormulario();
+          } catch (err) { alert(err.message || "Erro ao editar cartão."); }
+          finally { overlay(false); }
+        });
+        const bt = document.createElement("button");
+        bt.type = "button"; bt.className = "btn-remover-dono"; bt.textContent = "✕";
+        bt.title = "Excluir cartão";
+        bt.addEventListener("click", async () => {
+          if (!confirm(`Excluir o cartão "${c.nome}"? As despesas antigas continuam.`)) return;
+          overlay(true, "Excluindo cartão…");
+          try {
+            await apiPOST({ acao: "cartao-remover", id: c.id });
+            await carregarDados();
+            renderizarConfigNovas();
+            prepararFormulario();
+          } catch (err) { alert(err.message || "Erro ao excluir cartão."); }
+          finally { overlay(false); }
+        });
+        li.append(sp, btEd, bt);
+        return li;
+      }));
+    }
+  }
+  // Modelos
+  const listaModelos = $("lista-modelos-config");
+  if (listaModelos) {
+    if (!modelos.length) {
+      listaModelos.replaceChildren(Object.assign(document.createElement("p"), { className: "dica", textContent: "Nenhum modelo salvo ainda. Salve pelo formulário de despesa." }));
+    } else {
+      listaModelos.replaceChildren(...modelos.map(m => {
+        const li = document.createElement("li"); li.className = "dono-config-item";
+        const sp = document.createElement("span");
+        sp.textContent = m.nome + (m.valor ? ` · ${moeda.format(m.valor)}` : "") + (m.categoria ? ` · ${m.categoria}` : "");
+        const bt = document.createElement("button");
+        bt.type = "button"; bt.className = "btn-remover-dono"; bt.textContent = "✕";
+        bt.title = "Excluir modelo";
+        bt.addEventListener("click", async () => {
+          if (!confirm(`Excluir o modelo "${m.nome}"?`)) return;
+          overlay(true, "Excluindo modelo…");
+          try {
+            await apiPOST({ acao: "modelo-remover", id: m.id });
+            await carregarDados();
+            renderizarConfigNovas();
+            renderizarModelosRapidos();
+          } catch (err) { alert(err.message || "Erro ao excluir modelo."); }
+          finally { overlay(false); }
+        });
+        li.append(sp, bt);
+        return li;
+      }));
+    }
+  }
+  // Lembretes
+  const inpEmail = $("email-lembretes");
+  if (inpEmail) inpEmail.value = config.emailLembretes || "";
+}
+on("btn-salvar-orcamentos", "click", async () => {
+  const orcamentos = {};
+  document.querySelectorAll("[data-orcamento-categoria]").forEach(inp => {
+    const v = parseFloat(inp.value);
+    if (v > 0) orcamentos[inp.dataset.orcamentoCategoria] = Math.round(v * 100) / 100;
+  });
+  overlay(true, "Salvando orçamentos…");
+  try {
+    config.orcamentos = orcamentos;
+    await salvarConfigCompleta();
+    renderizarConfigNovas();
+    renderizarResumoMensal();
+    $("orcamento-erro").textContent = "";
+  } catch (err) {
+    $("orcamento-erro").textContent = err.message || "Erro ao salvar orçamentos.";
+  } finally { overlay(false); }
+});
+on("form-regra", "submit", async (e) => {
+  e.preventDefault();
+  const palavra = $("nova-regra-palavra").value.trim().toLowerCase();
+  const categoria = $("nova-regra-categoria").value;
+  if (!palavra || !categoria) return;
+  if ((config.regras || []).some(r => normalizarComparacao(r.palavra) === normalizarComparacao(palavra))) {
+    $("regra-erro").textContent = "Já existe uma regra com essa palavra.";
+    return;
+  }
+  overlay(true, "Salvando regra…");
+  try {
+    config.regras = [...(config.regras || []), { palavra, categoria }];
+    await salvarConfigCompleta();
+    $("nova-regra-palavra").value = "";
+    $("regra-erro").textContent = "";
+    renderizarConfigNovas();
+  } catch (err) {
+    $("regra-erro").textContent = err.message || "Erro ao salvar regra.";
+  } finally { overlay(false); }
+});
+on("form-cartao", "submit", async (e) => {
+  e.preventDefault();
+  overlay(true, "Salvando cartão…");
+  try {
+    await apiPOST({
+      acao: "cartao-criar",
+      nome: $("novo-cartao-nome").value.trim(),
+      fechamento: parseInt($("novo-cartao-fechamento").value, 10),
+      vencimento: parseInt($("novo-cartao-vencimento").value, 10),
+    });
+    await carregarDados();
+    e.target.reset();
+    $("cartao-erro").textContent = "";
+    renderizarConfigNovas();
+    prepararFormulario();
+  } catch (err) {
+    $("cartao-erro").textContent = err.message || "Erro ao salvar cartão.";
+  } finally { overlay(false); }
+});
+on("form-lembretes", "submit", async (e) => {
+  e.preventDefault();
+  overlay(true, "Salvando e-mail…");
+  try {
+    config.emailLembretes = $("email-lembretes").value.trim();
+    await salvarConfigCompleta();
+    $("lembretes-info").textContent = "E-mail salvo. Agora clique em \"Ativar lembretes diários\" (uma vez só).";
+  } catch (err) {
+    $("lembretes-info").textContent = err.message || "Erro ao salvar e-mail.";
+  } finally { overlay(false); }
+});
+on("btn-ativar-lembretes", "click", async () => {
+  overlay(true, "Ativando lembretes…");
+  try {
+    const res = await apiPOST({ acao: "lembretes-ativar" });
+    $("lembretes-info").textContent = res.criado
+      ? "Lembretes ativados: aviso diário às 8h para o e-mail configurado."
+      : "Lembretes já estavam ativados.";
+  } catch (err) {
+    $("lembretes-info").textContent = err.message || "Erro ao ativar lembretes.";
+  } finally { overlay(false); }
+});
+
+// ==========================================================================
 // BACKUP
 // ==========================================================================
 on("btn-exportar","click", async () => {
@@ -1289,7 +2314,7 @@ on("btn-exportar","click", async () => {
   overlay(true,"Exportando backup…");
   try {
     const dados = await apiPOST({ acao:"backup" });
-    const blob  = new Blob([JSON.stringify({...dados, versao:1, exportadoEm:new Date().toISOString()},null,2)],{type:"application/json"});
+    const blob  = new Blob([JSON.stringify({...dados, versao:dados.versao||2, exportadoEm:new Date().toISOString()},null,2)],{type:"application/json"});
     const a     = document.createElement("a"); a.href=URL.createObjectURL(blob);
     a.download=`backup-${hojeISO()}.json`; document.body.append(a); a.click(); a.remove();
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);

@@ -876,3 +876,92 @@ td.acoes-linha { white-space: nowrap; text-align: right; }
 .toast .botao { background: #fff; color: var(--verde-escuro); border-color: #fff; }
 
 .usuario-card .usuario-info::after { content: none; }
+
+/* ============================================================
+   Melhorias: orçamento, gráficos, modelos, divisão, histórico,
+   receitas, extrato e relatório de impressão
+   ============================================================ */
+.saldo-negativo { color: var(--vermelho) !important; }
+.barra .barra-alerta { background: #d99a26; }
+.barra .barra-estourada { background: var(--vermelho); }
+
+.graficos {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin-top: 16px;
+}
+@media (max-width: 760px) { .graficos { grid-template-columns: 1fr; } }
+.grafico-caixa h3 { margin: 0 0 8px; font-size: .95rem; }
+.grafico-svg { width: 100%; height: auto; display: block; }
+.grafico-eixo { stroke: var(--linha); stroke-width: 1; }
+.grafico-barra-despesa { fill: var(--vermelho); opacity: .85; }
+.grafico-barra-receita { fill: var(--verde); }
+.grafico-rotulo { fill: var(--suave); font-size: 11px; text-transform: capitalize; }
+.grafico-legenda { display: flex; align-items: center; gap: 6px; }
+.legenda-despesa, .legenda-receita {
+  display: inline-block; width: 12px; height: 12px; border-radius: 3px;
+}
+.legenda-despesa { background: var(--vermelho); opacity: .85; }
+.legenda-receita { background: var(--verde); margin-left: 10px; }
+.grafico-cat-linha {
+  display: grid; grid-template-columns: minmax(90px, 1fr) 2fr auto;
+  align-items: center; gap: 10px; padding: 4px 0;
+}
+
+.modelos-rapidos { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; }
+.modelo-chip {
+  font: inherit; font-size: .85rem; font-weight: 600; cursor: pointer;
+  padding: 7px 12px; border-radius: 999px;
+  border: 1.5px solid var(--linha); background: var(--verde-claro); color: var(--tinta);
+}
+.modelo-chip:hover { border-color: var(--verde); }
+
+.divisao-linha {
+  display: grid; grid-template-columns: 1fr 110px auto auto;
+  gap: 8px; align-items: center; margin-bottom: 8px;
+}
+.divisao-linha input { min-height: 40px; }
+.divisao-pago {
+  display: flex; align-items: center; gap: 5px;
+  margin: 0; font-size: .82rem; white-space: nowrap;
+}
+@media (max-width: 520px) {
+  .divisao-linha { grid-template-columns: 1fr 90px auto auto; }
+}
+
+.btn-comprovante {
+  display: inline-block; font-size: .82rem; font-weight: 600;
+  color: var(--verde); text-decoration: none; padding: 6px 8px;
+}
+.btn-comprovante:hover { text-decoration: underline; }
+
+.lista-historico { list-style: none; margin: 0; padding: 0; }
+.historico-item {
+  display: flex; justify-content: space-between; gap: 14px;
+  padding: 9px 2px; border-bottom: 1px solid var(--linha);
+}
+.historico-item .dica { white-space: nowrap; }
+
+.orcamento-linha {
+  display: grid; grid-template-columns: 1fr 150px;
+  gap: 10px; align-items: center; margin-bottom: 8px;
+}
+.orcamento-linha label { margin: 0; }
+.orcamento-linha input { min-height: 40px; }
+
+#relatorio-impressao { display: none; }
+@media print {
+  body > *:not(#relatorio-impressao) { display: none !important; }
+  #relatorio-impressao {
+    display: block !important; color: #000; background: #fff;
+    font-family: var(--sans); padding: 10px;
+  }
+  #relatorio-impressao h1 { font-size: 1.3rem; margin-bottom: 6px; }
+  #relatorio-impressao h2 { margin: 18px 0 8px; }
+  #relatorio-impressao table { width: 100%; border-collapse: collapse; font-size: .85rem; }
+  #relatorio-impressao th, #relatorio-impressao td {
+    border-bottom: 1px solid #ccc; padding: 5px 6px; text-align: left;
+  }
+  #relatorio-impressao .num { text-align: right; }
+}
